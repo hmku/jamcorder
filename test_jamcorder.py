@@ -125,3 +125,11 @@ def test_share_link_holds_just_the_chosen_part():
     assert not any(m.type == "track_name" for m in clip)   # no date in shared clips
     whole = [m.note for m in unpack(share_link(path, 0, 99)) if m.type == "note_on"]
     assert whole == [60, 62, 64, 65]
+
+
+def test_share_link_keeps_a_note_struck_again_before_its_release():
+    r = Recorder(Path(tempfile.mkdtemp()), idle=10, min_notes=2)
+    r.feed(0, on(57)); r.feed(1, on(57)); r.feed(1.5, off(57)); r.feed(2, off(57))
+    data = share_link(r.tick(20), 0, 99).split("#1.")[1]
+    clip = mido.MidiFile(file=io.BytesIO(zlib.decompress(base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)))))
+    assert [m.type for m in clip if not m.is_meta] == ["note_on", "note_on", "note_off", "note_off"]

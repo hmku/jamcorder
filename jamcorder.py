@@ -329,7 +329,7 @@ def cut(mid: mido.MidiFile, start: float, end: float) -> mido.MidiFile:
     lo, hi = round(start * TICKS_PER_SEC), round(end * TICKS_PER_SEC)
     state: dict[tuple, mido.Message] = {}  # pedal, instrument, etc. already set when the clip starts
     events: list[tuple[int, mido.Message]] = []
-    held: set[tuple[int, int]] = set()
+    held: list[tuple[int, int]] = []  # a list: a key can be struck again before its first release arrives
     t = 0
     for msg in mido.merge_tracks(mid.tracks):
         t += msg.time
@@ -343,9 +343,9 @@ def cut(mid: mido.MidiFile, start: float, end: float) -> mido.MidiFile:
         if is_note:
             key = (msg.channel, msg.note)
             if msg.type == "note_on" and msg.velocity > 0:
-                held.add(key)
+                held.append(key)
             elif key in held:
-                held.discard(key)
+                held.remove(key)
             else:
                 continue  # its note started before the clip
         events.append((t - lo, msg))
@@ -372,7 +372,13 @@ def share_link(path: Path, start: float, end: float) -> str:
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Jamcorder</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js,npm/focus-visible@5,npm/html-midi-player@1.5.0"></script>
+<script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js,npm/focus-visible@5"></script>
+<script>
+// The player ignores the sustain pedal: hold each note until the pedal comes up. Must run before html-midi-player loads.
+const core0 = window.core;
+window.core = {{...core0, urlToNoteSequence: async url => core0.sequences.applySustainControlChanges(await core0.urlToNoteSequence(url))}};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/html-midi-player@1.5.0"></script>
 <style>body{{font:15px -apple-system,system-ui,sans-serif;max-width:900px;margin:2em auto;padding:0 1em;color:#222}}
 h2{{margin-top:2em;border-bottom:1px solid #ddd}}.s{{margin:1em 0}}.m{{color:#666;font-size:13px}}
 midi-player{{width:100%}}midi-visualizer{{max-height:160px;overflow:auto;background:#fafafa}}

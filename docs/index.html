@@ -4,7 +4,13 @@
 <meta property="og:title" content="A piano clip from Jamcorder">
 <meta property="og:description" content="Open to listen.">
 <!-- The whole clip is in the link after the "#", which browsers never send to the server. -->
-<script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js,npm/focus-visible@5,npm/html-midi-player@1.5.0"></script>
+<script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js,npm/focus-visible@5"></script>
+<script>
+// The player ignores the sustain pedal: hold each note until the pedal comes up. Must run before html-midi-player loads.
+const core0 = window.core;
+window.core = {...core0, urlToNoteSequence: async url => core0.sequences.applySustainControlChanges(await core0.urlToNoteSequence(url))};
+</script>
+<script src="https://cdn.jsdelivr.net/npm/html-midi-player@1.5.0"></script>
 <style>body{font:16px -apple-system,system-ui,sans-serif;max-width:900px;margin:2em auto;padding:0 1em;color:#222}
 midi-player{width:100%}midi-visualizer{display:block;overflow:auto;background:#fafafa;margin:1em 0}.m{color:#666;font-size:14px}</style></head><body>
 <h1>🎹 Jamcorder clip</h1>
