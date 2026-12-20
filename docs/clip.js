@@ -14,12 +14,37 @@ const Clip = (() => {
     return player;
   }
 
+  // iPhones mute web pages in silent mode unless they say they play music. Older ones only believe an <audio> element.
+  if (navigator.audioSession) navigator.audioSession.type = 'playback';
+  let silence;
+  function unlockSound() {  // call this straight from a tap: phones don't allow it later
+    if (!navigator.audioSession && navigator.maxTouchPoints && !silence) {
+      const wav = 'RIFF\x64\x1f\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x40\x1f\0\0' + '\x80'.repeat(8000);
+      silence = new Audio('data:audio/wav;base64,' + btoa(wav));
+      silence.loop = true;
+    }
+    silence?.play().catch(() => {});
+    Tone.start();
+    Tone.context.resume();
+  }
+  async function soundIsOn() {
+    for (let i = 0; i < 20 && Tone.context.state !== 'running'; i++) await new Promise(r => setTimeout(r, 100));
+    return Tone.context.state === 'running';
+  }
+
+  // In the Mac app, recordings play through the chosen piano plug-in. Answers false if there isn't one.
+  const plugin = window.webkit?.messageHandlers?.plugin;
+  async function askPlugin(message) {
+    try { return await plugin?.postMessage(message) === true; } catch (e) { return false; }
+  }
+
   const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const color = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
   class Clip {
     static clock = clock;
+    static pauseAll() { active?.pause(); }
     static html = `<button class="play" aria-label="Play"><svg class="go" viewBox="0 0 14 14"><path d="M3 1.2v11.6L12.6 7z"/></svg>` +
       `<svg class="stop" viewBox="0 0 14 14"><path d="M2.5 1.5h3v11h-3zM8.5 1.5h3v11h-3z"/></svg></button>`;
 
@@ -43,7 +68,11 @@ const Clip = (() => {
     }
 
     load() {
-      return this.loading ??= core.urlToNoteSequence(this.url).then(raw => {
+      return this.loading ??= fetch(this.url).then(async r => {
+        if (!r.ok) throw new Error(r.status);
+        this.file = await r.blob();
+        return core.blobToNoteSequence(this.file);
+      }).then(raw => {
         this.raw = raw;
         this.sequence = core.sequences.applySustainControlChanges(raw);  // the player itself ignores the pedal
         this.length = this.sequence.totalTime;
@@ -60,12 +89,21 @@ const Clip = (() => {
 
     async toggle() {
       if (this.state) return this.pause();
-      Tone.start();  // phones only allow sound that starts from a tap, so do this before anything slow
+      unlockSound();
       active?.pause();
       active = this;
       this.setState('loading');
       try {
         await this.load();
+        if (this.trim && (this.position < this.trim[0] || this.position >= this.trim[1] - .05)) this.position = this.trim[0];
+        if (this.position >= this.length - .05) this.position = 0;
+        this.onPlugin = await this.startPlugin();
+        if (active !== this || this.state !== 'loading') return this.onPlugin && askPlugin({do: 'stop'});
+        if (this.onPlugin) {
+          this.setState('playing');
+          this.sync(this.position);
+          return this.tick();
+        }
         const p = engine();
         if (p.noteSequence !== this.sequence) {
           const ready = new Promise((ok, fail) => {
@@ -76,8 +114,12 @@ const Clip = (() => {
           await ready;
         }
         if (active !== this || this.state !== 'loading') return;
-        if (this.trim && (this.position < this.trim[0] || this.position >= this.trim[1] - .05)) this.position = this.trim[0];
-        if (this.position >= this.length - .05) this.position = 0;
+        if (!await soundIsOn()) {
+          this.setState('');
+          this.timeLabel.textContent = 'Tap play once more for sound';
+          return;
+        }
+        if (active !== this || this.state !== 'loading') return;
         p.currentTime = this.position;
         this.setState('playing');
         this.sync(this.position);
@@ -91,12 +133,22 @@ const Clip = (() => {
     pause() {
       const was = this.state;
       this.setState('');
-      if (was === 'playing') player.stop();
+      silence?.pause();
+      if (was === 'playing') this.onPlugin ? askPlugin({do: 'stop'}) : player.stop();
       this.draw();
     }
 
+    /** Ask the app to play from here, with the pedal as it was at this point. */
+    async startPlugin() {
+      if (!plugin) return false;
+      const midi = this.midi ??= btoa(Array.from(new Uint8Array(await this.file.arrayBuffer()), b => String.fromCharCode(b)).join(''));
+      const pedal = (this.raw.controlChanges || []).filter(c => c.controlNumber === 64 && (c.time || 0) <= this.position).pop();
+      return askPlugin({do: 'play', midi, at: this.position, pedal: pedal?.controlValue || 0});
+    }
+
     stopped(finished) {
-      if (this.state !== 'playing') return;
+      if (this.state !== 'playing' || this.onPlugin) return;
+      silence?.pause();
       this.setState('');
       if (finished) this.position = this.trim ? this.trim[0] : 0;
       this.draw();
@@ -107,6 +159,7 @@ const Clip = (() => {
     tick() {
       if (this.state !== 'playing') return;
       this.position = Math.min(this.length, (performance.now() - this.started) / 1000);
+      if (this.onPlugin && this.position >= this.length) { this.pause(); this.position = this.trim ? this.trim[0] : 0; return this.draw(); }
       if (this.trim && this.position >= this.trim[1]) { this.pause(); this.position = this.trim[0]; return this.draw(); }
       this.draw();
       requestAnimationFrame(() => this.tick());
@@ -114,7 +167,16 @@ const Clip = (() => {
 
     seek(t) {
       this.position = clamp(t, 0, this.length);
-      if (this.state === 'playing') { player.currentTime = this.position; this.sync(this.position); }
+      if (this.state === 'playing') {
+        this.sync(this.position);
+        if (!this.onPlugin) player.currentTime = this.position;
+        else {  // while dragging, wait until it settles
+          clearTimeout(this.seeking);
+          this.seeking = setTimeout(async () => {
+            if (this.state === 'playing' && await this.startPlugin()) this.sync(this.position);
+          }, 120);
+        }
+      }
       this.draw();
     }
 

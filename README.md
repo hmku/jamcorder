@@ -62,6 +62,8 @@ gh repo edit jamcorder-recordings --visibility public --accept-visibility-change
 All your recordings now play at `https://hmku.github.io/jamcorder/library?YOUR-GITHUB-NAME`, even with your Mac off, for
 anyone who has that address or finds the repo. **Copy phone link** in Jamcorder copies it.
 
+In the Mac app, recordings play through the piano plug-in you chose. In a browser or on a phone they use a built-in piano sound.
+
 ## Troubleshooting
 ```bash
 ~/.jamcorder/venv/bin/python ~/.jamcorder/jamcorder.py devices   # MIDI inputs it can see

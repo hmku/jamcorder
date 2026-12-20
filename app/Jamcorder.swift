@@ -4,7 +4,7 @@
 //
 //   Jamcorder --background    start without opening the window (used at login)
 //   Jamcorder --list          list the instruments it can see
-//   Jamcorder --test NAME     load one, play a chord silently and print how loud it was
+//   Jamcorder --test NAME [FILE.mid]    load one, play a chord (or that file) silently and print how loud it was
 import AppKit
 import AVFoundation
 import CoreAudio
@@ -42,6 +42,7 @@ final class Player {
     let engine = AVAudioEngine()
     private(set) var unit: AVAudioUnit?
     private(set) var component: AVAudioUnitComponent?
+    private var sequencer: AVAudioSequencer?
     private let lock = NSLock()
     private var play: AUScheduleMIDIEventBlock?
 
@@ -69,7 +70,7 @@ final class Player {
 
     func unload() {
         save()
-        panic()
+        stopRecording()
         setPlay(nil)
         engine.stop()
         if let unit { engine.detach(unit) }
@@ -84,6 +85,32 @@ final class Player {
         engine.prepare()
         try engine.start()
         setPlay(unit.auAudioUnit.scheduleMIDIEventBlock)
+    }
+
+    /// Plays a recording through the plug-in. False if there's no plug-in to play it.
+    func playRecording(_ midi: Data, at seconds: Double, pedal: UInt8) -> Bool {
+        stopRecording()
+        guard let unit, engine.isRunning else { return false }
+        let s = AVAudioSequencer(audioEngine: engine)
+        do {
+            try s.load(from: midi, options: [])
+            for track in s.tracks { track.destinationAudioUnit = unit }
+            s.currentPositionInSeconds = seconds
+            s.prepareToPlay()
+            send([0xB0, 64, pedal])
+            try s.start()
+        } catch {
+            NSLog("Could not play the recording: \(error)")
+            return false
+        }
+        sequencer = s
+        return true
+    }
+
+    func stopRecording() {
+        sequencer?.stop()
+        sequencer = nil
+        panic()
     }
 
     func save() {
@@ -413,7 +440,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     func windowWillClose(_ note: Notification) {
         let closing = note.object as? NSWindow
         if closing === plugin { player.save() }
-        if closing === main { web?.evaluateJavaScript("document.querySelectorAll('midi-player').forEach(p => p.stop())") }
+        if closing === main { web?.evaluateJavaScript("Clip.pauseAll()") }
         if ![main, plugin].contains(where: { $0 != nil && $0 !== closing && $0!.isVisible }) {
             NSApp.setActivationPolicy(.accessory)
         }
@@ -440,6 +467,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
         config.userContentController.add(self, name: "copy")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "plugin")
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -565,7 +593,19 @@ extension App: NSToolbarDelegate {
 
 // MARK: - Recordings page inside the window
 
-extension App: WKScriptMessageHandler {
+extension App: WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    /// The page plays recordings through the chosen plug-in.
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let m = message.body as? [String: Any] else { return replyHandler(false, nil) }
+        if m["do"] as? String == "play", let text = m["midi"] as? String, let midi = Data(base64Encoded: text),
+           let at = m["at"] as? Double, let pedal = m["pedal"] as? Int {
+            return replyHandler(player.playRecording(midi, at: max(0, at), pedal: UInt8(clamping: min(pedal, 127))), nil)
+        }
+        player.stopRecording()
+        replyHandler(true, nil)
+    }
+
     /// The page's copy buttons.
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let text = message.body as? String else { return }
@@ -638,7 +678,7 @@ func wait(_ seconds: Double, until done: () -> Bool = { false }) {
     while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
 }
 
-func test(_ name: String) throws {
+func test(_ name: String, file: String?) throws {
     guard let c = instruments().first(where: { $0.name.localizedCaseInsensitiveContains(name) })
     else { throw Failure("No instrument called \(name)") }
     let player = Player()
@@ -662,6 +702,17 @@ func test(_ name: String) throws {
         return top
     }
     let before = try peak(0.5)
+    if let file {
+        let midi = try Data(contentsOf: URL(fileURLWithPath: file))
+        guard player.playRecording(midi, at: 0, pedal: 0) else { throw Failure("Could not play \(file)") }
+        let start = try peak(3)
+        guard player.playRecording(midi, at: 1, pedal: 0) else { throw Failure("Could not play from the middle") }
+        let middle = try peak(1)
+        player.stopRecording()
+        _ = try peak(6)  // let it ring out
+        print("\(c.name): silence \(before), start \(start), from the middle \(middle), after stopping \(try peak(0.5))")
+        return
+    }
     for n: UInt8 in [60, 64, 67] { player.send([0x90, n, 90]) }
     let during = try peak(1.5)
     let state = player.unit?.auAudioUnit.fullState.flatMap {
@@ -674,7 +725,7 @@ let args = CommandLine.arguments
 if args.contains("--list") {
     for c in instruments() { print("\(c.name) (\(c.manufacturerName)) \(c.id)") }
 } else if let i = args.firstIndex(of: "--test"), args.count > i + 1 {
-    do { try test(args[i + 1]) } catch { print("FAILED: \(error.localizedDescription)"); exit(1) }
+    do { try test(args[i + 1], file: args.count > i + 2 ? args[i + 2] : nil) } catch { print("FAILED: \(error.localizedDescription)"); exit(1) }
     exit(0)
 } else if let i = args.firstIndex(of: "--icon"), args.count > i + 1 {
     try writeIcon(args[i + 1])
