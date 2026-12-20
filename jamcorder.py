@@ -19,7 +19,9 @@ import json
 import os
 import queue
 import signal
+import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 from dataclasses import dataclass, field
@@ -150,11 +152,60 @@ class Recorder:
         return path
 
 
+# ---------------------------------------------------------------- backup
+
+class Backup(threading.Thread):
+    """Commits and pushes the recordings folder in the background, so a slow network never delays recording.
+
+    Only used when that folder is a git repo. Syncs at startup and on request(); retries if it fails.
+    """
+
+    def __init__(self, repo: Path, retry: float = 300.0):
+        super().__init__(daemon=True)
+        self.repo, self.retry = repo, retry
+        self.wake = threading.Event()
+        self.stopping = False
+
+    def request(self) -> None:
+        self.wake.set()
+
+    def stop(self) -> None:
+        self.stopping = True
+        self.wake.set()
+        self.join(10)  # let a running git command finish; anything unsent goes out at the next start
+
+    def run(self) -> None:
+        while not self.stopping:
+            ok = self.sync()
+            self.wake.wait(None if ok else self.retry)
+            self.wake.clear()
+
+    def git(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=check, capture_output=True, text=True,
+                              timeout=120, stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+    def sync(self) -> bool:
+        try:
+            self.git("add", "-A")
+            if self.git("diff", "--cached", "--quiet", check=False).returncode:
+                self.git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "Back up recordings")
+            if "[up to date]" not in self.git("push", "--porcelain", "-u", "origin", "HEAD").stdout:
+                log("↑ backed up")
+            return True
+        except (subprocess.SubprocessError, OSError) as e:
+            why = (getattr(e, "stderr", None) or str(e)).strip()
+            log(f"! backup failed, will retry: {why}")
+            return False
+
+
 # ---------------------------------------------------------------- live MIDI loop
 
 def cmd_record(a: argparse.Namespace) -> None:
     HOME.mkdir(parents=True, exist_ok=True)
     rec = Recorder(HOME, idle=a.idle, min_notes=a.min_notes)
+    backup = Backup(HOME) if (HOME / ".git").exists() else None
+    if backup:
+        backup.start()
     q: queue.Queue[tuple[float, mido.Message, str]] = queue.Queue()
     ports: dict[str, mido.ports.BaseInput] = {}
     stop = False
@@ -203,10 +254,13 @@ def cmd_record(a: argparse.Namespace) -> None:
                 rec.feed(t, msg, name)
         except queue.Empty:
             pass
-        rec.tick(time.monotonic())
+        if rec.tick(time.monotonic()) and backup:
+            backup.request()
     rec.close()
     for p in ports.values():
         p.close()
+    if backup:
+        backup.stop()
     log("stopped")
 
 

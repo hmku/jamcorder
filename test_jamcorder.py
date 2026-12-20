@@ -1,11 +1,13 @@
 """Simulates a practice session with fake timestamps and checks the saved file."""
 import json
+import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import mido
 
-from jamcorder import TICKS_PER_SEC, Recorder
+from jamcorder import TICKS_PER_SEC, Backup, Recorder
 
 
 def on(n, v=80):
@@ -62,3 +64,36 @@ def test_short_noodle_discarded_and_stuck_note_flushed():
     assert len(offs) == 4                             # hanging notes closed in the file
     assert abs(mid.length - 4.0) < 0.05
     assert TICKS_PER_SEC == 960
+
+
+def test_backup_retries_then_pushes_each_recording():
+    d = Path(tempfile.mkdtemp())
+    repo, remote = d / "recordings", d / "remote.git"
+
+    def git(*args):
+        return subprocess.run(["git", *map(str, args)], check=True, capture_output=True, text=True).stdout
+
+    def wait_for(n):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if remote.exists() and git("-C", remote, "for-each-ref") \
+                    and git("-C", remote, "rev-list", "--count", "main").strip() == str(n):
+                return
+            time.sleep(0.05)
+        raise AssertionError(f"remote never reached {n} commits")
+
+    git("init", "-q", "-b", "main", repo)
+    git("-C", repo, "config", "user.name", "Test")
+    git("-C", repo, "config", "user.email", "test@example.com")
+    git("-C", repo, "remote", "add", "origin", remote)
+    (repo / "a.mid").write_text("a")
+    b = Backup(repo, retry=0.1)
+    assert b.sync() is False                          # remote unreachable: kept locally
+    b.start()
+    git("init", "-q", "--bare", remote)               # remote comes back: retried without a request
+    wait_for(1)
+    (repo / "b.mid").write_text("b")
+    b.request()
+    wait_for(2)
+    b.stop()
+    assert not b.is_alive()

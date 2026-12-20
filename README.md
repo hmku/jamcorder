@@ -21,6 +21,17 @@ Options (re-run `./install.sh` with them):
 - Ends after 10 s of silence with no keys held and the sustain pedal up (forced after 60 s, for missed note-offs).
 - Recordings under 3 notes are dropped (`--min-notes`).
 
+## Backup to GitHub (optional)
+If the recordings folder is a git repo, each new recording is committed and pushed to its `origin` in the
+background. If you're offline it retries every 5 minutes. To set it up with a private repo (needs
+[`gh`](https://cli.github.com), logged in), then re-run `./install.sh` with your usual options:
+```bash
+cd ~/jamcorder-recordings && git init -b main && printf '*.log\n*.tmp\n.DS_Store\n' > .gitignore
+git add -A && git commit -m "First recordings"
+gh repo create jamcorder-recordings --private --source . --push
+```
+To restore on a new Mac, clone that repo to `~/jamcorder-recordings` before installing.
+
 ## Troubleshooting
 ```bash
 ~/.jamcorder/venv/bin/python ~/.jamcorder/jamcorder.py devices   # MIDI inputs it can see
