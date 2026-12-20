@@ -603,6 +603,7 @@ extension App: NSToolbarDelegate {
         icon.toolTip = name
         let stack = NSStackView(views: [icon] + views)
         stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
         let item = NSToolbarItem(itemIdentifier: id)
         item.label = name
         item.view = stack
