@@ -16,6 +16,7 @@ from pathlib import Path
 import mido
 import pytest
 
+import jamcorder
 from jamcorder import PLAYER_URL, TICKS_PER_SEC, Backup, Recorder, Shares, pack
 
 
@@ -197,3 +198,24 @@ def test_app_serves_the_page_and_stops_when_its_parent_goes_away():
     assert get("/recordings", Host=f"evil.example:{port}")[0] == 403   # another website pointing its name at this Mac
     out, _ = p.communicate(timeout=10)                # closes stdin, as when the app quits or crashes
     assert p.returncode == 0 and "stopped" in out
+
+
+def test_deleting_a_recording_removes_its_file_row_and_links(monkeypatch, tmp_path):
+    rows = [{"file": f"2026/12/{n}.mid", "start": "2026-12-19T20:00:00", "duration_s": 3, "notes": 2} for n in "ab"]
+    (tmp_path / "2026/12").mkdir(parents=True)
+    for r in rows:
+        (tmp_path / r["file"]).write_bytes(b"x")
+    (tmp_path / jamcorder.INDEX).write_text("".join(json.dumps(r) + "\n" for r in rows))
+    shares, calls = jamcorder.Shares(tmp_path), []
+    shares.write({"2026/12/a.mid|0|3": "aa", "2026/12/b.mid|0|3": "bb"})
+    monkeypatch.setattr(jamcorder, "HOME", tmp_path)
+    monkeypatch.setattr(jamcorder, "SHARED", shares)
+    monkeypatch.setattr(jamcorder, "gist_api", lambda method, path, body=None: calls.append((method, path)) or {})
+
+    jamcorder.delete_recording("2026/12/a.mid")
+    assert jamcorder.load_index() == rows[1:] and shares.load() == {"2026/12/b.mid|0|3": "bb"}
+    assert calls == [("DELETE", "gists/aa")]
+    assert not (tmp_path / rows[0]["file"]).exists() and (tmp_path / rows[1]["file"]).exists()
+    for name in ("2026/12/a.mid", "../elsewhere.mid"):  # only what's in the index can be deleted
+        with pytest.raises(KeyError):
+            jamcorder.delete_recording(name)

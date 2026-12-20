@@ -30,7 +30,7 @@ function makeRow(r) {
   const url = (onMac ? '/files/' : `https://raw.githubusercontent.com/${repo}/HEAD/`) + r.file.split('/').map(encodeURIComponent).join('/');
   el.className = 'clip';
   el.innerHTML = `<div class="row">${Clip.html}<span class="title"></span><span class="about"><span></span><span class="extra"></span></span>
-    <span class="time"></span><button class="open">Share</button><a class="button" download>Download</a></div><canvas></canvas>
+    <span class="time"></span><button class="open">Share</button><a class="button" download>Download</a><button class="remove">Delete</button></div><canvas></canvas>
     <div class="share" hidden><span class="range"></span><button class="primary copy">Copy link</button>
     <input class="url" readonly aria-label="Link" hidden><button class="del" hidden>Delete link</button><span class="note"></span></div>`;
   el.querySelector('.title').textContent = start.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
@@ -38,8 +38,8 @@ function makeRow(r) {
   el.querySelector('.extra').textContent = ` · ${r.notes.toLocaleString()} notes`;
   el.querySelector('a').href = url;
   el.clip = new Clip(el, url);
-  if (onMac) sharing(el, r);
-  else for (const b of el.querySelectorAll('.open, a')) b.remove();  // links are made on the Mac
+  if (onMac) { sharing(el, r); deleting(el, r); }
+  else for (const b of el.querySelectorAll('.open, a, .remove')) b.remove();  // on the web, you can only listen
   seen.observe(el);
   const words = start.toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
   return {el, day: r.start.slice(0, 10), seconds: r.duration_s, search: `${words} ${start.toLocaleDateString()} ${r.start.slice(0, 10)}`.toLowerCase()};
@@ -56,6 +56,21 @@ async function copy(promise) {
     await promise;  // if making the link failed, say that instead
     return false;
   }
+}
+
+function deleting(el, r) {
+  const button = el.querySelector('.remove'), start = new Date(r.start);
+  button.onclick = async () => {
+    const when = `${start.toLocaleDateString([], {month: 'long', day: 'numeric'})}, ${start.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`;
+    if (!confirm(`Delete the recording from ${when} (${span(r.duration_s)})? Links to it will stop working. You can’t undo this.`)) return;
+    el.clip.pause();
+    button.disabled = true;
+    const res = await fetch('/recordings', {method: 'DELETE', headers: {'X-Jamcorder': '1'}, body: JSON.stringify({file: r.file})})
+      .catch(() => null);
+    if (res?.ok) return update();
+    button.disabled = false;
+    el.querySelector('.time').textContent = res ? await res.text() : 'Couldn’t delete it. Try again.';
+  };
 }
 
 function sharing(el, r) {

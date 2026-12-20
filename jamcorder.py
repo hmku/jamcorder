@@ -37,6 +37,7 @@ from pathlib import Path
 import mido
 
 HOME = Path(os.environ.get("JAMCORDER_DIR", Path.home() / "jamcorder-recordings"))
+INDEX_LOCK = threading.Lock()  # held to change the index: recordings are added and deleted on different threads
 INDEX = "sessions.jsonl"
 SHARES = "shares.json"
 PLAYER_URL = "https://hmku.github.io/jamcorder/"  # docs/index.html, plays shared clips
@@ -155,7 +156,7 @@ class Recorder:
         tmp.replace(path)  # atomic: never leave a half-written file
         entry = {"file": str(path.relative_to(self.out_dir)), "start": s.start_wall.isoformat(timespec="seconds"),
                  "duration_s": round(end_t - s.start_t, 1), "notes": s.notes, "device": s.device}
-        with open(self.out_dir / INDEX, "a") as f:
+        with INDEX_LOCK, open(self.out_dir / INDEX, "a") as f:
             f.write(json.dumps(entry) + "\n")
         return path
 
@@ -213,6 +214,7 @@ def cmd_record(a: argparse.Namespace) -> None:
     rec = Recorder(HOME, idle=a.idle, min_notes=a.min_notes)
     backup = Backup(HOME) if (HOME / ".git").exists() else None
     if backup:
+        LIVE["backup"] = backup
         backup.start()
     q: queue.Queue[tuple[float, mido.Message, str]] = queue.Queue()
     ports: dict[str, mido.ports.BaseInput] = {}
@@ -437,7 +439,7 @@ PAGES = {"/": ("docs/library.html", "text/html"), "/library.js": ("docs/library.
          "/piano.js": ("docs/piano.js", "text/javascript"), "/clip.js": ("docs/clip.js", "text/javascript"),
          "/style.css": ("docs/style.css", "text/css")}
 SHARED = Shares(HOME)
-LIVE = {"recording": False}
+LIVE: dict = {"recording": False, "backup": None}
 
 
 def version() -> str:
@@ -450,6 +452,23 @@ def recordings() -> dict:
     seen = version()  # read before the index, so a recording saved meanwhile is picked up by the next check
     rows = sorted(load_index(), key=lambda r: r["start"], reverse=True)
     return {"version": seen, "rows": rows, "web": web_page()}
+
+
+def delete_recording(name: str) -> None:
+    """Removes a recording and the links to it. A backup's git history still has it."""
+    if name not in {r["file"] for r in load_index()}:
+        raise KeyError(name)
+    for key, gist in SHARED.load().items():
+        if key.split("|")[0] == name:
+            SHARED.delete(gist)
+    with INDEX_LOCK:
+        tmp = HOME / (INDEX + ".tmp")
+        tmp.write_text("".join(json.dumps(r) + "\n" for r in load_index() if r["file"] != name))
+        tmp.replace(HOME / INDEX)
+    (HOME / name).unlink(missing_ok=True)
+    log(f"✕ deleted {name}")
+    if LIVE["backup"]:
+        LIVE["backup"].request()
 
 
 @functools.lru_cache(maxsize=None)
@@ -481,7 +500,7 @@ class Handler(SimpleHTTPRequestHandler):
             name, kind = PAGES[path]
             self.send(200, (CODE / name).read_text(encoding="utf-8"), kind)
         elif path == "/status":
-            self.send(200, json.dumps({"version": version(), **LIVE}), "application/json")
+            self.send(200, json.dumps({"version": version(), "recording": LIVE["recording"]}), "application/json")
         elif path == "/recordings":
             self.send(200, json.dumps(recordings()), "application/json")
         elif path.startswith("/files/") and path.endswith(".mid"):
@@ -494,17 +513,22 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_error(405)
 
     def do_POST(self) -> None:
-        self.change_share()
+        self.change()
 
     def do_DELETE(self) -> None:
-        self.change_share()
+        self.change()
 
-    def change_share(self) -> None:
+    def change(self) -> None:
         # Other websites can't send this header, so they can't share or delete on your behalf.
-        if self.path != "/share" or not self.allowed() or self.headers.get("X-Jamcorder") != "1":
+        if self.path not in ("/share", "/recordings") or not self.allowed() or self.headers.get("X-Jamcorder") != "1":
             return self.send(403, "Not allowed.")
         try:
             q = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10_000)))
+            if self.path == "/recordings":
+                if self.command != "DELETE":
+                    return self.send(405, "Not allowed.")
+                delete_recording(str(q["file"]))
+                return self.send(200, "Deleted.")
             if self.command == "DELETE":
                 SHARED.delete(str(q["id"]))
                 return self.send(200, "Deleted.")

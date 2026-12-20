@@ -654,7 +654,8 @@ extension App: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
                  completionHandler: @escaping (Bool) -> Void) {
         let alert = NSAlert()
         alert.messageText = message
-        alert.addButton(withTitle: "OK")
+        let ok = alert.addButton(withTitle: message.hasPrefix("Delete") ? "Delete" : "OK")
+        ok.hasDestructiveAction = message.hasPrefix("Delete")
         alert.addButton(withTitle: "Cancel")
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
     }
