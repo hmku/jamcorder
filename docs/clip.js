@@ -1,18 +1,7 @@
 // One recording: a play button, the time, and a piano roll you can click to jump around in or drag to trim.
-// All clips share one hidden <midi-player>, so a page with hundreds of recordings stays quick.
+// Sound comes from piano.js, or from the chosen plug-in in the Mac app.
 const Clip = (() => {
-  let player, active = null;
-
-  function engine() {
-    if (player) return player;
-    player = document.createElement('midi-player');
-    player.setAttribute('sound-font', '');
-    player.hidden = true;
-    document.body.append(player);
-    player.addEventListener('note', e => active?.sync(e.detail.note.startTime || 0));
-    player.addEventListener('stop', e => active?.stopped(e.detail?.finished));
-    return player;
-  }
+  let active = null;
 
   // iPhones mute web pages in silent mode unless they say they play music. Older ones only believe an <audio> element.
   if (navigator.audioSession) navigator.audioSession.type = 'playback';
@@ -24,14 +13,8 @@ const Clip = (() => {
       silence.loop = true;
     }
     silence?.play().catch(() => {});
-    Tone.start();
-    Tone.context.resume();
+    Piano.unlock();
   }
-  async function soundIsOn() {
-    for (let i = 0; i < 20 && Tone.context.state !== 'running'; i++) await new Promise(r => setTimeout(r, 100));
-    return Tone.context.state === 'running';
-  }
-
   // In the Mac app, recordings play through the chosen piano plug-in. Answers false if there isn't one.
   const plugin = window.webkit?.messageHandlers?.plugin;
   async function askPlugin(message) {
@@ -74,7 +57,7 @@ const Clip = (() => {
         return core.blobToNoteSequence(this.file);
       }).then(raw => {
         this.raw = raw;
-        this.sequence = core.sequences.applySustainControlChanges(raw);  // the player itself ignores the pedal
+        this.sequence = core.sequences.applySustainControlChanges(raw);  // so notes ring as long as the pedal held them
         this.length = this.sequence.totalTime;
         this.render();
       }).catch(e => { this.loading = null; throw e; });
@@ -104,37 +87,30 @@ const Clip = (() => {
           this.sync(this.position);
           return this.tick();
         }
-        const p = engine();
-        if (p.noteSequence !== this.sequence) {
-          const ready = new Promise((ok, fail) => {
-            p.addEventListener('load', ok, {once: true});
-            setTimeout(() => fail(new Error('timed out')), 30000);
-          });
-          p.noteSequence = this.sequence;
-          await ready;
-        }
+        await Piano.load(this.sequence.notes);
         if (active !== this || this.state !== 'loading') return;
-        if (!await soundIsOn()) {
+        if (!await Piano.ready()) {
           this.setState('');
-          this.timeLabel.textContent = 'Tap play once more for sound';
+          this.timeLabel.textContent = `No sound yet (${Piano.state()}). Tap play again`;
           return;
         }
         if (active !== this || this.state !== 'loading') return;
-        p.currentTime = this.position;
         this.setState('playing');
-        this.sync(this.position);
-        p.start();
-        requestAnimationFrame(() => this.tick());
+        this.startPiano();
+        this.tick();
       } catch (e) {
         if (active === this) { this.setState(''); this.timeLabel.textContent = 'Couldn’t load the sound. Are you online?'; }
       }
     }
 
-    pause() {
+    startPiano() { Piano.play(this.sequence.notes, this.position, this.trim ? this.trim[1] : this.length); }
+
+    pause(ring = false) {
       const was = this.state;
       this.setState('');
       silence?.pause();
-      if (was === 'playing') this.onPlugin ? askPlugin({do: 'stop'}) : player.stop();
+      clearTimeout(this.seeking);
+      if (was === 'playing' && !ring) this.onPlugin ? askPlugin({do: 'stop'}) : Piano.stop();
       this.draw();
     }
 
@@ -146,21 +122,14 @@ const Clip = (() => {
       return askPlugin({do: 'play', midi, at: this.position, pedal: pedal?.controlValue || 0});
     }
 
-    stopped(finished) {
-      if (this.state !== 'playing' || this.onPlugin) return;
-      silence?.pause();
-      this.setState('');
-      if (finished) this.position = this.trim ? this.trim[0] : 0;
-      this.draw();
-    }
-
     sync(at) { this.started = performance.now() - at * 1000; }
 
     tick() {
       if (this.state !== 'playing') return;
-      this.position = Math.min(this.length, (performance.now() - this.started) / 1000);
-      if (this.onPlugin && this.position >= this.length) { this.pause(); this.position = this.trim ? this.trim[0] : 0; return this.draw(); }
-      if (this.trim && this.position >= this.trim[1]) { this.pause(); this.position = this.trim[0]; return this.draw(); }
+      const at = this.onPlugin ? (performance.now() - this.started) / 1000 : Piano.position() ?? this.position;
+      this.position = Math.min(this.length, at);
+      if (this.position >= this.length) { this.pause(!this.onPlugin); this.position = this.trim ? this.trim[0] : 0; return this.draw(); }
+      if (this.trim && this.position >= this.trim[1]) { this.pause(!this.onPlugin); this.position = this.trim[0]; return this.draw(); }
       this.draw();
       requestAnimationFrame(() => this.tick());
     }
@@ -169,13 +138,13 @@ const Clip = (() => {
       this.position = clamp(t, 0, this.length);
       if (this.state === 'playing') {
         this.sync(this.position);
-        if (!this.onPlugin) player.currentTime = this.position;
-        else {  // while dragging, wait until it settles
-          clearTimeout(this.seeking);
-          this.seeking = setTimeout(async () => {
-            if (this.state === 'playing' && await this.startPlugin()) this.sync(this.position);
-          }, 120);
-        }
+        if (!this.onPlugin) Piano.stop();
+        clearTimeout(this.seeking);
+        this.seeking = setTimeout(async () => {  // while dragging, wait until it settles
+          if (this.state !== 'playing') return;
+          if (!this.onPlugin) this.startPiano();
+          else if (await this.startPlugin()) this.sync(this.position);
+        }, 120);
       }
       this.draw();
     }
@@ -205,7 +174,10 @@ const Clip = (() => {
       this.canvas.setPointerCapture(e.pointerId);
       move(t);
       this.canvas.onpointermove = ev => move(at(ev));
-      this.canvas.onpointerup = this.canvas.onpointercancel = () => { this.canvas.onpointermove = null; };
+      this.canvas.onpointerup = this.canvas.onpointercancel = () => {
+        this.canvas.onpointermove = this.canvas.onpointerup = null;
+        if (this.trim && this.state === 'playing') this.seek(this.position);  // play up to the new end
+      };
     }
 
     /** Draw the notes once per color, so that playing only has to copy pictures. */

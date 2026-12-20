@@ -13,13 +13,11 @@ it, and opens it again at every login. To update, run `git pull && ./install.sh`
 - **The window** has your piano sound at the top and your recordings below: playback with a piano roll, downloads,
   practice time, a 14-day chart and your streak. New recordings appear by themselves.
 - **Close the window** and it keeps recording, with a 🎹 in the menu bar. **Quit** stops recording until you open it again.
-- The recordings page is also at **http://localhost:8765** in any browser while Jamcorder is running.
 - If it crashes, it saves what you were playing and reopens itself. It reconnects if you unplug the keyboard.
 
 Options (re-run `./install.sh` with them, also when you update):
 - `RECORD_ARGS='--device "Roland"' ./install.sh`: record only the input whose name contains this (see `devices` below)
 - `RECORD_ARGS='--idle 20' ./install.sh`: wait 20 s of silence instead of 10 before ending a recording
-- `LIBRARY_HOST=0.0.0.0 ./install.sh`: open the page from your phone on the same Wi-Fi at `http://<mac-name>.local:8765`
 
 ## Playing through a piano plug-in
 Pick any Audio Unit instrument on your Mac, such as Pianoteq, LABS, or Kontakt (for Noire), under **Piano sound**. Its

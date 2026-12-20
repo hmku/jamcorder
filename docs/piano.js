@@ -1,0 +1,97 @@
+// The piano you hear on the web: recorded samples, scheduled ahead of time so that a busy phone doesn't crackle.
+const Piano = (() => {
+  const SAMPLES = 'https://storage.googleapis.com/magentadata/js/soundfonts/sgm_plus/acoustic_grand_piano/';
+  const VELOCITIES = [15, 31, 47, 63, 79, 95, 111, 127], AHEAD = 2;  // seconds
+  const samples = new Map();
+  let ctx, master, failed = false, now = null;  // now: what's playing
+
+  /** Call straight from a tap: phones don't allow sound otherwise. */
+  function unlock() {
+    if (ctx && ctx.state !== 'running' && failed) { ctx.close().catch(() => {}); ctx = null; }  // stuck: start over
+    failed = false;
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)({latencyHint: 'playback'});  // a big buffer: smooth, not instant
+      master = output(ctx);
+    }
+    ctx.resume().catch(() => {});
+    const tick = new AudioBufferSourceNode(ctx, {buffer: new AudioBuffer({length: 1, sampleRate: ctx.sampleRate})});
+    tick.connect(ctx.destination);
+    tick.start();  // some iPhones only switch the sound on once something plays
+  }
+
+  /** Whether the phone has switched the sound on. */
+  async function ready() {
+    for (let i = 0; i < 50 && ctx.state !== 'running'; i++) {
+      if (i % 5 === 4) ctx.resume().catch(() => {});
+      await new Promise(r => setTimeout(r, 100));
+    }
+    failed = ctx.state !== 'running';
+    return !failed;
+  }
+
+  /** Louder than the samples alone, with a limiter so that big chords don't distort. */
+  function output(ctx) {
+    const gain = new GainNode(ctx, {gain: 1.8});
+    gain.connect(new DynamicsCompressorNode(ctx, {threshold: -8, knee: 6, ratio: 12, attack: .003, release: .2})).connect(ctx.destination);
+    return gain;
+  }
+
+  const name = n => {
+    const pitch = Math.min(108, Math.max(21, n.pitch)), v = n.velocity || 64;
+    return `p${pitch}_v${VELOCITIES.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a)}`;
+  };
+
+  function load(notes) {
+    return Promise.all([...new Set(notes.map(name))].map(async key => {
+      if (samples.has(key)) return;
+      const r = await fetch(`${SAMPLES}${key}.mp3`);
+      if (!r.ok) throw new Error(r.status);
+      samples.set(key, await ctx.decodeAudioData(await r.arrayBuffer()));
+    }));
+  }
+
+  /** One note, from `skip` seconds into it. Every start and end that isn't the sample's own is faded, or it would click. */
+  function strike(ctx, out, n, when, skip = 0, length = n.endTime - (n.startTime || 0) - skip) {
+    const buffer = samples.get(name(n));
+    if (skip >= buffer.duration || length <= 0) return;
+    const source = new AudioBufferSourceNode(ctx, {buffer}), gain = new GainNode(ctx, {gain: skip ? 0 : 1});
+    if (skip) { gain.gain.setValueAtTime(0, when); gain.gain.linearRampToValueAtTime(1, when + .02); }
+    gain.gain.setTargetAtTime(0, when + Math.max(length, .03), .08);
+    source.connect(gain).connect(out);
+    source.start(when, skip);
+    source.stop(when + length + .8);
+  }
+
+  /** Play from `at` to `until`, in seconds. */
+  function play(notes, at, until) {
+    stop();
+    const out = new GainNode(ctx), zero = ctx.currentTime + .1 - at;
+    out.connect(master);
+    const queue = notes.filter(n => n.endTime > at && (n.startTime || 0) < until).sort((a, b) => (a.startTime || 0) - (b.startTime || 0));
+    let next = 0;
+    const schedule = () => {
+      for (; next < queue.length && zero + (queue[next].startTime || 0) < ctx.currentTime + AHEAD; next++) {
+        const n = queue[next], from = Math.max(at, n.startTime || 0);
+        strike(ctx, out, n, Math.max(ctx.currentTime, zero + from), from - (n.startTime || 0), Math.min(n.endTime, until) - from);
+      }
+      if (next === queue.length) clearInterval(timer);
+    };
+    const timer = setInterval(schedule, 250);
+    now = {out, timer, zero, at};
+    schedule();
+  }
+
+  function stop() {
+    if (!now) return;
+    const {out, timer} = now;
+    now = null;
+    clearInterval(timer);
+    out.gain.setTargetAtTime(0, ctx.currentTime, .02);
+    setTimeout(() => out.disconnect(), 250);
+  }
+
+  /** Where the sound is, or null if nothing is playing. */
+  const position = () => now && Math.max(now.at, ctx.currentTime - now.zero);
+
+  return {unlock, ready, state: () => ctx?.state, load, play, stop, position, strike, output};
+})();

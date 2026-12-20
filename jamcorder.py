@@ -434,7 +434,8 @@ class Shares:
 
 CODE = Path(__file__).resolve().parent
 PAGES = {"/": ("docs/library.html", "text/html"), "/library.js": ("docs/library.js", "text/javascript"),
-         "/clip.js": ("docs/clip.js", "text/javascript"), "/style.css": ("docs/style.css", "text/css")}
+         "/piano.js": ("docs/piano.js", "text/javascript"), "/clip.js": ("docs/clip.js", "text/javascript"),
+         "/style.css": ("docs/style.css", "text/css")}
 SHARED = Shares(HOME)
 LIVE = {"recording": False}
 
