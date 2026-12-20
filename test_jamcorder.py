@@ -2,7 +2,9 @@
 import base64
 import io
 import json
+import math
 import os
+import random
 import socket
 import subprocess
 import sys
@@ -10,6 +12,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
 
@@ -17,6 +20,7 @@ import mido
 import pytest
 
 import jamcorder
+import sheet
 from jamcorder import PLAYER_URL, TICKS_PER_SEC, Backup, Recorder, Shares, pack
 
 
@@ -189,7 +193,7 @@ def test_app_serves_the_page_and_stops_when_its_parent_goes_away():
             break
         except OSError:
             time.sleep(0.1)
-    for path in ("/", "/library.js", "/clip.js", "/style.css"):
+    for path in ("/", "/library.js", "/live.js", "/clip.js", "/style.css"):
         assert get(path)[0] == 200
     empty = json.loads(get("/recordings")[1])
     assert empty["rows"] == [] and empty["web"] is None
@@ -219,3 +223,62 @@ def test_deleting_a_recording_removes_its_file_row_and_links(monkeypatch, tmp_pa
     for name in ("2026/12/a.mid", "../elsewhere.mid"):  # only what's in the index can be deleted
         with pytest.raises(KeyError):
             jamcorder.delete_recording(name)
+
+
+def test_live_shows_the_recording_so_far(monkeypatch, tmp_path):
+    r = Recorder(tmp_path, idle=10, min_notes=1)
+    monkeypatch.setitem(jamcorder.LIVE, "recorder", r)
+    assert jamcorder.live(0) == {"id": None}
+    t = time.monotonic() - 1
+    r.feed(t, on(60)); r.feed(t + .25, ped(127)); r.feed(t + .5, off(60))
+    got = jamcorder.live(0)
+    assert got["events"] == [[0, 60, 80], [.25, "pedal", 127], [.5, 60, 0]] and 1 <= got["now"] < 2
+    r.feed(t + .75, on(62))
+    assert jamcorder.live(got["next"])["events"] == [[.75, 62, 80]]     # only what's new
+    r.tick(t + 100)
+    assert jamcorder.live(0) == {"id": None}
+
+
+def play(path, quarter, bars, beats):
+    """A waltz or march: bass note on 1, chords on the other beats, eighth notes on top. `quarter(b)` is a beat's length."""
+    r, t = Recorder(path, idle=10, min_notes=1), 0.0
+    for b in range(bars * beats):
+        length = quarter(b)
+        left = [48 - 5 * (b // beats % 2)] if b % beats == 0 else [52, 55]
+        for n in (*left, (72, 74, 76, 77, 79)[b % 5]):
+            r.feed(t, on(n)); r.feed(t + length * .45, off(n))
+        then = (71, 72, 67, 69)[b % 4]
+        r.feed(t + length / 2, on(then)); r.feed(t + length * .95, off(then))
+        t += length
+    return r.close()
+
+
+@pytest.mark.parametrize("beats", [3, 4])
+def test_sheet_music_follows_a_drifting_tempo(tmp_path, beats):
+    path = play(tmp_path, lambda b: .55 * (1 + .2 * math.sin(b / 9)) * (1 + .02 * (-1) ** b), 16, beats)
+    xml, guess = sheet.make(path)
+    assert guess["meter"] == beats and guess["bars"] == 16 and guess["key"] == 0
+    for bar in ET.fromstring(xml).iter("measure"):
+        bass = [n for n in bar.iter("note") if n.findtext("staff") == "2" and n.find("pitch") is not None]
+        assert int(bass[0].findtext("pitch/octave")) < 4 and bass[0].findtext("type") == "quarter"    # bass on beat 1
+
+
+def test_every_bar_of_sheet_music_adds_up(tmp_path):
+    """However wild the playing, each staff of each bar holds exactly its time, in lengths that exist."""
+    for seed in range(40):
+        rnd = random.Random(seed)
+        r, t, events = Recorder(tmp_path, idle=10, min_notes=1), 0.0, []
+        for _ in range(rnd.choice([1, 2, 3, 5, 60])):
+            n = rnd.randint(30, 95)
+            events += [(t, 1, on(n)), (t + rnd.uniform(.03, 3), 0, off(n))]
+            t += rnd.choice([0, .02, .1, .13, .27, .3, .55, 1.5, rnd.uniform(0, 9)])
+        for at, _, m in sorted(events, key=lambda e: e[:2]):
+            r.feed(at, m)
+        path = r.close()
+        for fix in ({}, {"meter": 3, "shift": 2}, {"speed": 2}, {"speed": .5, "shift": 1}):
+            xml, guess = sheet.make(path, **fix)
+            for bar in ET.fromstring(xml).iter("measure"):
+                size = int(bar.findtext("attributes/time/beats") or size // 12) * 12
+                for staff in ("1", "2"):
+                    notes = [n for n in bar.iter("note") if n.findtext("staff") == staff and n.find("chord") is None]
+                    assert sum(int(n.findtext("duration")) for n in notes) == size, (seed, fix)

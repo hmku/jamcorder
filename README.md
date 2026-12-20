@@ -11,7 +11,8 @@ It needs Apple's command line tools (`xcode-select --install`). This builds **Ja
 it, and opens it again at every login. To update, run `git pull && ./install.sh`.
 
 - **The window** has your piano sound and volume at the top and your recordings below: playback with a piano roll, downloads,
-  deleting, practice time, a 14-day chart and your streak. New recordings appear by themselves.
+  deleting, practice time, a 14-day chart and your streak. While you play, the notes scroll by at
+  the top; the recording joins the list by itself when you stop.
 - **Close the window** and it keeps recording, with a 🎹 in the menu bar. **Quit** stops recording until you open it again.
 - If it crashes, it saves what you were playing and reopens itself. It reconnects if you unplug the keyboard.
 
@@ -35,6 +36,12 @@ it isn't listed publicly, but anyone with the link can play it. **Delete link** 
 
 This needs [`gh`](https://cli.github.com), logged in (`gh auth login`). Without it you get a long link with the whole
 clip packed inside, which some apps cut off. The player is `docs/index.html`, served by GitHub Pages.
+
+## Sheet music
+Click **Sheet music** next to a recording. It's a rough first draft: the beat, bars, hands and key are all guessed from your
+playing, so steady playing comes out best. If the guess is off, change 3/4 or 4/4, move the bar lines, or use fewer or more beats.
+**Download score** saves a MusicXML file, which [MuseScore](https://musescore.org) (free) can open, edit and print. Drawing the
+page needs the internet. The guessing is in `sheet.py`.
 
 ## How recordings are cut
 - Starts on the first note (pedal or clock messages alone don't start one).

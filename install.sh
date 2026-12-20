@@ -49,7 +49,7 @@ if [[ -d "$BUILD/Jamcorder.app" ]]; then
   rm -rf "$APP"
   mv "$BUILD/Jamcorder.app" "$APP"
 fi
-cp "$HERE/jamcorder.py" "$FILES/jamcorder.py"
+cp "$HERE/jamcorder.py" "$HERE/sheet.py" "$FILES/"
 rm -rf "$FILES/docs"
 cp -R "$HERE/docs" "$FILES/docs"
 eval "options=(${RECORD_ARGS:-})"  # keeps quoted values like --device "Digital Piano" together

@@ -212,7 +212,7 @@ class Backup(threading.Thread):
 
 def cmd_record(a: argparse.Namespace) -> None:
     HOME.mkdir(parents=True, exist_ok=True)
-    rec = Recorder(HOME, idle=a.idle, min_notes=a.min_notes)
+    rec = LIVE["recorder"] = Recorder(HOME, idle=a.idle, min_notes=a.min_notes)
     backup = Backup(HOME) if (HOME / ".git").exists() else None
     if backup:
         LIVE["backup"] = backup
@@ -438,9 +438,9 @@ class Shares:
 CODE = Path(__file__).resolve().parent
 PAGES = {"/": ("docs/library.html", "text/html"), "/library.js": ("docs/library.js", "text/javascript"),
          "/piano.js": ("docs/piano.js", "text/javascript"), "/clip.js": ("docs/clip.js", "text/javascript"),
-         "/style.css": ("docs/style.css", "text/css")}
+         "/style.css": ("docs/style.css", "text/css"), "/live.js": ("docs/live.js", "text/javascript")}
 SHARED = Shares(HOME)
-LIVE: dict = {"recording": False, "backup": None}
+LIVE: dict = {"recording": False, "backup": None, "recorder": None}
 
 
 def version() -> str:
@@ -453,6 +453,22 @@ def recordings() -> dict:
     seen = version()  # read before the index, so a recording saved meanwhile is picked up by the next check
     rows = sorted(load_index(), key=lambda r: r["start"], reverse=True)
     return {"version": seen, "rows": rows, "web": web_page()}
+
+
+def live(seen: int) -> dict:
+    """The recording being made now: notes and pedal from event number `seen` on, with times in seconds."""
+    s = LIVE["recorder"].session if LIVE["recorder"] else None
+    if s is None:
+        return {"id": None}
+    events = s.events[seen:]  # the recorder only ever adds to this list, so reading it from here is safe
+    out = []
+    for t, m in events:
+        if m.type in ("note_on", "note_off"):
+            out.append([round(t - s.start_t, 3), m.note, m.velocity if m.type == "note_on" else 0])
+        elif m.type == "control_change" and m.control == 64:
+            out.append([round(t - s.start_t, 3), "pedal", m.value])
+    return {"id": s.start_wall.isoformat(), "now": round(time.monotonic() - s.start_t, 3),
+            "next": seen + len(events), "events": out}
 
 
 def delete_recording(name: str) -> None:
@@ -494,7 +510,8 @@ class Handler(SimpleHTTPRequestHandler):
         return self.server.server_address[0] != "127.0.0.1" or host in ("localhost", "127.0.0.1")
 
     def do_GET(self) -> None:
-        path = urllib.parse.urlsplit(self.path).path
+        url = urllib.parse.urlsplit(self.path)
+        path, ask = url.path, dict(urllib.parse.parse_qsl(url.query))
         if not self.allowed():
             self.send(403, "Not allowed.")
         elif path in PAGES:
@@ -502,6 +519,11 @@ class Handler(SimpleHTTPRequestHandler):
             self.send(200, (CODE / name).read_text(encoding="utf-8"), kind)
         elif path == "/status":
             self.send(200, json.dumps({"version": version(), "recording": LIVE["recording"]}), "application/json")
+        elif path == "/live":
+            seen = ask.get("from", "0")
+            self.send(200, json.dumps(live(int(seen) if seen.isdecimal() else 0)), "application/json")
+        elif path == "/sheet":
+            self.sheet(ask)
         elif path == "/recordings":
             self.send(200, json.dumps(recordings()), "application/json")
         elif path.startswith("/files/") and path.endswith(".mid"):
@@ -509,6 +531,32 @@ class Handler(SimpleHTTPRequestHandler):
             super().do_GET()
         else:
             self.send_error(404)
+
+    def sheet(self, ask: dict[str, str]) -> None:
+        row = next((r for r in load_index() if r["file"] == ask.get("file")), None)
+        if not row or not (HOME / row["file"]).is_file():
+            return self.send(404, "That recording is missing.")
+        try:
+            meter, shift, speed = int(ask.get("meter", 0)), int(ask.get("shift", 0)), float(ask.get("speed", 1))
+            if meter not in (0, 3, 4) or not 0 <= shift < 4 or speed not in (.5, 1, 2):
+                return self.send(400, "That didn't work. Refresh the page and try again.")
+            start = dt.datetime.fromisoformat(row["start"])
+            title = f"{start:%B} {start.day}, {start.year}, {start.hour % 12 or 12}:{start:%M %p}"
+        except ValueError:
+            return self.send(400, "That didn't work. Refresh the page and try again.")
+        try:  # in its own process, at low priority: thinking hard in this one could upset the timing of what's being recorded
+            out = subprocess.run(["nice", sys.executable, str(CODE / "sheet.py"), str(HOME / row["file"]), title, str(meter), str(shift),
+                                  str(speed)], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return self.send(422, "Couldn't write this one down: it took too long.")
+        if out.returncode:
+            why = (out.stderr.strip().splitlines() or ["no reason given"])[-1]
+            return self.send(422, f"Couldn't write this one down: {why}.")
+        if "download" in ask:
+            name = Path(row["file"]).stem + ".musicxml"
+            return self.send(200, json.loads(out.stdout)["xml"], "application/vnd.recordare.musicxml+xml",
+                             {"Content-Disposition": f'attachment; filename="{name}"'})
+        self.send(200, out.stdout, "application/json")
 
     def do_HEAD(self) -> None:
         self.send_error(405)
@@ -544,12 +592,14 @@ class Handler(SimpleHTTPRequestHandler):
         except (subprocess.SubprocessError, OSError) as e:
             self.send(502, f"GitHub didn't respond as expected: {(getattr(e, 'stderr', None) or str(e)).strip()}")
 
-    def send(self, status: int, text: str, kind: str = "text/plain") -> None:
+    def send(self, status: int, text: str, kind: str = "text/plain", more: dict[str, str] | None = None) -> None:
         data = text.encode()
         self.send_response(status)
         self.send_header("Content-Type", f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in (more or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 

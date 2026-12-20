@@ -30,16 +30,17 @@ function makeRow(r) {
   const url = (onMac ? '/files/' : `https://raw.githubusercontent.com/${repo}/HEAD/`) + r.file.split('/').map(encodeURIComponent).join('/');
   el.className = 'clip';
   el.innerHTML = `<div class="row">${Clip.html}<span class="title"></span><span class="about"><span></span><span class="extra"></span></span>
-    <span class="time"></span><button class="open">Share</button><a class="button" download>Download</a><button class="remove">Delete</button></div><canvas></canvas>
+    <span class="time"></span><button class="score">Sheet music</button><button class="open">Share</button><a class="button" download>Download</a><button class="remove">Delete</button></div><canvas></canvas>
     <div class="share" hidden><span class="range"></span><button class="primary copy">Copy link</button>
-    <input class="url" readonly aria-label="Link" hidden><button class="del" hidden>Delete link</button><span class="note"></span></div>`;
+    <input class="url" readonly aria-label="Link" hidden><button class="del" hidden>Delete link</button><span class="note"></span></div>
+    <div class="sheet" hidden></div>`;
   el.querySelector('.title').textContent = start.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
   el.querySelector('.about span').textContent = span(r.duration_s);
   el.querySelector('.extra').textContent = ` · ${r.notes.toLocaleString()} notes`;
   el.querySelector('a').href = url;
   el.clip = new Clip(el, url);
-  if (onMac) { sharing(el, r); deleting(el, r); }
-  else for (const b of el.querySelectorAll('.open, a, .remove')) b.remove();  // on the web, you can only listen
+  if (onMac) { sharing(el, r); deleting(el, r); writing(el, r); }
+  else for (const b of el.querySelectorAll('.score, .open, a, .remove')) b.remove();  // on the web, you can only listen
   seen.observe(el);
   const words = start.toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
   return {el, day: r.start.slice(0, 10), seconds: r.duration_s, search: `${words} ${start.toLocaleDateString()} ${r.start.slice(0, 10)}`.toLowerCase()};
@@ -119,6 +120,61 @@ function sharing(el, r) {
   };
 }
 
+/** Loads the program that draws sheet music, the first time it's needed. */
+let engraver = null;
+function loadEngraver() {
+  return engraver ??= new Promise((done, fail) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/verovio@6.5.0/dist/verovio-toolkit-wasm.js';
+    s.onerror = () => { engraver = null; fail(new Error('Couldn’t load the sheet music drawing tool. Are you online?')); };
+    s.onload = () => {
+      const ready = () => done(new verovio.toolkit());
+      verovio.module.calledRun ? ready() : verovio.module.onRuntimeInitialized = ready;
+    };
+    document.head.append(s);
+  });
+}
+
+/** Sheet music, guessed from the playing, with ways to correct the guess. */
+function writing(el, r) {
+  const panel = el.querySelector('.sheet'), q = s => panel.querySelector(s);
+  let fix = {meter: 0, shift: 0, speed: 1}, score = null, turn = 0;
+  const draw = async () => {
+    const mine = ++turn, info = q('.info');
+    info.textContent = 'Writing it down…';
+    q('.save').href = '/sheet?' + new URLSearchParams({file: r.file, ...fix, download: 1});
+    try {
+      const [tool, res] = await Promise.all([loadEngraver(), fetch('/sheet?' + new URLSearchParams({file: r.file, ...fix}))]);
+      if (!res.ok) throw new Error(await res.text());
+      const got = await res.json();
+      if (mine !== turn) return;
+      score = got;
+      tool.setOptions({scale: 40, pageWidth: Math.max(1000, panel.clientWidth * 2.5), adjustPageHeight: true, pageHeight: 60000, breaks: 'auto',
+        header: 'none', footer: 'none', pageMarginLeft: 60, pageMarginRight: 60, pageMarginTop: 60, pageMarginBottom: 60, svgViewBox: true});
+      if (!tool.loadData(got.xml)) throw new Error('Couldn’t draw this one.');
+      q('.paper').innerHTML = Array.from({length: tool.getPageCount()}, (_, i) => tool.renderToSVG(i + 1)).join('');
+      q('select').value = got.meter;
+      q('.half').disabled = fix.speed === .5;
+      q('.double').disabled = fix.speed === 2;
+      info.textContent = `A rough guess: ${got.meter}/4, about ${got.bpm} beats a minute`;
+    } catch (e) { if (mine === turn) info.textContent = e.message; }
+  };
+  el.querySelector('.score').onclick = () => {
+    panel.hidden = !panel.hidden;
+    if (panel.hidden || score) return;
+    panel.innerHTML = `<div class="tools"><span class="soft info" role="status"></span>
+      <select aria-label="Beats in a bar"><option value="4">4/4</option><option value="3">3/4</option></select>
+      <button class="shift" title="Start each bar one beat later">Move bar lines</button>
+      <button class="half" title="Half as many beats">Fewer beats</button><button class="double" title="Twice as many beats">More beats</button>
+      <a class="button save" download title="Opens in MuseScore and other notation apps">Download score</a></div><div class="paper"></div>`;
+    q('select').onchange = e => { fix = {...fix, meter: +e.target.value, shift: 0}; draw(); };
+    q('.shift').onclick = () => { const m = score?.meter || 4; fix = {...fix, meter: m, shift: (fix.shift + 1) % m}; draw(); };
+    q('.half').onclick = () => { fix = {...fix, shift: 0, speed: fix.speed / 2}; draw(); };
+    q('.double').onclick = () => { fix = {...fix, shift: 0, speed: fix.speed * 2}; draw(); };
+    draw();
+  };
+}
+
 function showStats() {
   const played = new Map(), iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   for (const r of rows.values()) played.set(r.day, (played.get(r.day) || 0) + r.seconds);
@@ -179,7 +235,7 @@ async function update() {
     let d;
     if (onMac) {
       const now = await (await fetch('/status')).json();
-      $('live').hidden = !now.recording;
+      Live.show(now.recording);
       if (now.version !== version) d = await (await fetch('/recordings')).json();
     } else {
       if (!user) throw new Error('Add a GitHub username to the address, like library?hmku');
@@ -206,6 +262,6 @@ async function update() {
 
 if (user) document.title = `${user}’s piano recordings`;
 $('filter').oninput = showList;
-if (onMac) setInterval(update, 2000);
+if (onMac) setInterval(update, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) update(); });
 update();
