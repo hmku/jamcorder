@@ -11,11 +11,13 @@ APP="$HOME/.jamcorder"
 LABELS=(com.jamcorder.recorder com.jamcorder.library)
 HERE="$(cd "$(dirname "$0")" && pwd)"
 AGENTS="$HOME/Library/LaunchAgents"
+PIANO="$HOME/Applications/Jamcorder Piano.app"
 
 unload() { launchctl bootout "gui/$(id -u)" "$AGENTS/$1.plist" 2>/dev/null || true; }
 
 if [[ "${1:-}" == "uninstall" ]]; then
   for l in "${LABELS[@]}"; do unload "$l"; rm -f "$AGENTS/$l.plist"; done
+  rm -rf "$PIANO"
   echo "Uninstalled. Recordings are still in ~/jamcorder-recordings."
   exit 0
 fi
@@ -54,6 +56,16 @@ eval "record_args=(${RECORD_ARGS:-})"  # keeps quoted values like --device "Digi
 agent com.jamcorder.recorder record "${record_args[@]+"${record_args[@]}"}"
 agent com.jamcorder.library serve --host "${LIBRARY_HOST:-127.0.0.1}"
 sleep 2
+
+# The piano app is optional: recording works without it.
+if [[ "$HERE/piano/JamcorderPiano.swift" -nt "$PIANO/Contents/MacOS/JamcorderPiano" ]]; then
+  echo "Building Jamcorder Piano..."
+  if "$HERE/piano/build.sh" > "$APP/piano-build.log" 2>&1; then
+    echo "Installed $PIANO (if it was open, quit and reopen it)"
+  else
+    echo "Could not build it, see $APP/piano-build.log. Recording is not affected."
+  fi
+fi
 
 echo "MIDI inputs seen:"
 "$APP/venv/bin/python" "$APP/jamcorder.py" devices
