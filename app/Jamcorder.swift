@@ -42,6 +42,8 @@ final class Player {
     let engine = AVAudioEngine()
     private(set) var unit: AVAudioUnit?
     private(set) var component: AVAudioUnitComponent?
+    /// 0 to 1, as on a slider. Squared, because that's closer to how loud it sounds.
+    var volume: Float = 1 { didSet { engine.mainMixerNode.outputVolume = volume * volume } }
     private var sequencer: AVAudioSequencer?
     private let lock = NSLock()
     private var play: AUScheduleMIDIEventBlock?
@@ -296,6 +298,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     let recorder = Recorder()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let instrumentMenu = NSPopUpButton(), outputMenu = NSPopUpButton()
+    let volume = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     let soundButton = NSButton(title: "Choose Sound…", target: nil, action: nil)
     var keyboard: Keyboard?
     var main: NSWindow?
@@ -307,6 +310,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     var downloaded: URL?
 
     func applicationDidFinishLaunching(_: Notification) {
+        player.volume = settings.object(forKey: "volume") as? Float ?? 1
         signal(SIGTERM, SIG_IGN)
         quitSignal = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         quitSignal?.setEventHandler { NSApp.terminate(nil) }
@@ -406,6 +410,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         refresh()
     }
 
+    @objc func setVolume() {
+        player.volume = volume.floatValue
+        settings.set(player.volume, forKey: "volume")
+        sendVolume()
+    }
+
+    /// The page has its own piano, for when there's no plug-in.
+    func sendVolume() { web?.evaluateJavaScript("Piano.setVolume(\(player.volume))") }
+
     @objc func showPlugin() {
         guard let unit = player.unit, let name = player.component?.name else { return }
         if let plugin { return present(plugin) }
@@ -460,6 +473,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         }
         instrumentMenu.toolTip = "The plug-in you hear when you play"
         outputMenu.toolTip = "Where its sound plays"
+        volume.floatValue = player.volume
+        volume.target = self
+        volume.action = #selector(setVolume)
+        volume.toolTip = "Volume in Jamcorder, for your playing and your recordings"
+        volume.setAccessibilityLabel("Volume")
+        volume.widthAnchor.constraint(equalToConstant: 90).isActive = true
         soundButton.bezelStyle = .texturedRounded
         soundButton.target = self
         soundButton.action = #selector(showPlugin)
@@ -480,7 +499,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Jamcorder"
         w.contentView = web
-        w.minSize = NSSize(width: 780, height: 400)
+        w.minSize = NSSize(width: 880, height: 400)
         let toolbar = NSToolbar(identifier: "main")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -578,7 +597,7 @@ extension App: NSToolbarDelegate {
 
     func toolbar(_: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar _: Bool) -> NSToolbarItem? {
         let (symbol, name, views) = id == Self.sound ? ("pianokeys", "Piano sound", [instrumentMenu, soundButton] as [NSView])
-            : ("speaker.wave.2", "Play through", [outputMenu])
+            : ("speaker.wave.2", "Play through", [outputMenu, volume])
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: name) ?? NSImage())
         icon.contentTintColor = .secondaryLabelColor
         icon.toolTip = name
@@ -619,6 +638,8 @@ extension App: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         guard (error as NSError).domain == NSURLErrorDomain else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { web.load(URLRequest(url: Self.page)) }  // still starting up
     }
+
+    func webView(_: WKWebView, didFinish _: WKNavigation!) { sendVolume() }
 
     func webViewWebContentProcessDidTerminate(_ web: WKWebView) { web.load(URLRequest(url: Self.page)) }
 
@@ -714,11 +735,20 @@ func test(_ name: String, file: String?) throws {
         print("\(c.name): silence \(before), start \(start), from the middle \(middle), after stopping \(try peak(0.5))")
         return
     }
-    for n: UInt8 in [60, 64, 67] { player.send([0x90, n, 90]) }
-    let during = try peak(1.5)
+    func chord(_ volume: Float) throws -> Float {
+        player.volume = volume
+        _ = try peak(0.5)  // the mixer glides to a new volume
+        for n: UInt8 in [60, 64, 67] { player.send([0x90, n, 90]) }
+        let top = try peak(1.5)
+        for n: UInt8 in [60, 64, 67] { player.send([0x80, n, 0]) }
+        _ = try peak(4)
+        return top
+    }
+    _ = try chord(1)  // the first one can be quiet while samples load
+    let during = try chord(1), quieter = try chord(0.5), muted = try chord(0)
     let state = player.unit?.auAudioUnit.fullState.flatMap {
         try? PropertyListSerialization.data(fromPropertyList: $0, format: .binary, options: 0) }
-    print("\(c.name): silence \(before), chord \(during), settings \(state?.count ?? 0) bytes")
+    print("\(c.name): silence \(before), chord \(during), at half volume \(quieter), at zero \(muted), settings \(state?.count ?? 0) bytes")
 }
 
 setvbuf(stdout, nil, _IOLBF, 0)

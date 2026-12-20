@@ -10,7 +10,7 @@ git clone https://github.com/hmku/jamcorder ~/jamcorder && cd ~/jamcorder && ./i
 It needs Apple's command line tools (`xcode-select --install`). This builds **Jamcorder** into `~/Applications`, opens
 it, and opens it again at every login. To update, run `git pull && ./install.sh`.
 
-- **The window** has your piano sound at the top and your recordings below: playback with a piano roll, downloads,
+- **The window** has your piano sound and volume at the top and your recordings below: playback with a piano roll, downloads,
   deleting, practice time, a 14-day chart and your streak. New recordings appear by themselves.
 - **Close the window** and it keeps recording, with a 🎹 in the menu bar. **Quit** stops recording until you open it again.
 - If it crashes, it saves what you were playing and reopens itself. It reconnects if you unplug the keyboard.

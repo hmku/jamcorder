@@ -1,9 +1,9 @@
 // The piano you hear on the web: recorded samples, scheduled ahead of time so that a busy phone doesn't crackle.
 const Piano = (() => {
   const SAMPLES = 'https://storage.googleapis.com/magentadata/js/soundfonts/sgm_plus/acoustic_grand_piano/';
-  const VELOCITIES = [15, 31, 47, 63, 79, 95, 111, 127], AHEAD = 2;  // seconds
+  const VELOCITIES = [15, 31, 47, 63, 79, 95, 111, 127], AHEAD = 2 /* seconds */, LOUD = 1.8;
   const samples = new Map();
-  let ctx, master, failed = false, now = null;  // now: what's playing
+  let ctx, master, volume = 1, failed = false, now = null;  // now: what's playing
 
   /** Call straight from a tap: phones don't allow sound otherwise. */
   function unlock() {
@@ -12,6 +12,7 @@ const Piano = (() => {
     if (!ctx) {
       ctx = new (window.AudioContext || window.webkitAudioContext)({latencyHint: 'playback'});  // a big buffer: smooth, not instant
       master = output(ctx);
+      setVolume(volume);
     }
     ctx.resume().catch(() => {});
     const tick = new AudioBufferSourceNode(ctx, {buffer: new AudioBuffer({length: 1, sampleRate: ctx.sampleRate})});
@@ -31,9 +32,15 @@ const Piano = (() => {
 
   /** Louder than the samples alone, with a limiter so that big chords don't distort. */
   function output(ctx) {
-    const gain = new GainNode(ctx, {gain: 1.8});
+    const gain = new GainNode(ctx, {gain: LOUD});
     gain.connect(new DynamicsCompressorNode(ctx, {threshold: -8, knee: 6, ratio: 12, attack: .003, release: .2})).connect(ctx.destination);
     return gain;
+  }
+
+  /** 0 to 1, set by the slider in the Mac app. */
+  function setVolume(v) {
+    volume = v;
+    master?.gain.setTargetAtTime(LOUD * v * v, ctx.currentTime, .02);
   }
 
   const name = n => {
@@ -105,5 +112,5 @@ const Piano = (() => {
   /** Where the sound is, or null if nothing is playing. */
   const position = () => now && Math.max(now.at, ctx.currentTime - now.zero);
 
-  return {unlock, ready, state: () => ctx?.state, load, play, stop, position, strike, output};
+  return {unlock, ready, setVolume, state: () => ctx?.state, load, play, stop, position, strike, output};
 })();
