@@ -377,10 +377,46 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Jamcorder</tit
 h2{{margin-top:2em;border-bottom:1px solid #ddd}}.s{{margin:1em 0}}.m{{color:#666;font-size:13px}}
 midi-player{{width:100%}}midi-visualizer{{max-height:160px;overflow:auto;background:#fafafa}}
 input{{width:100%;box-sizing:border-box;padding:.5em;font-size:15px}}.k{{display:flex;gap:2em;margin:1em 0}}.k div b{{display:block;font-size:24px}}.c{{display:flex;align-items:flex-end;gap:4px;height:110px;margin:1em 0 .3em}}.c div{{flex:1;background:#4a7bd0;border-radius:3px 3px 0 0;min-height:2px}}.cl{{display:flex;gap:4px;font-size:11px;color:#888}}.cl span{{flex:1;text-align:center}}.share input{{width:5em}}.share .u{{width:100%;margin:.5em 0}}</style></head><body>
-<h1>🎹 Jamcorder</h1><p class="m">{summary}</p>{stats}
-<input placeholder="filter by date, e.g. 2026-12" oninput="for(const e of document.querySelectorAll('.s'))e.style.display=e.dataset.k.includes(this.value)?'':'none'">
-{body}
+<h1>🎹 Jamcorder</h1><div id="top"><p class="m">{summary}</p>{stats}</div>
+<input id="filter" placeholder="filter by date, e.g. 2026-12" oninput="applyFilter()">
+<div id="list">{body}</div>
 <script>
+function applyFilter() {{
+  const v = document.getElementById('filter').value;
+  for (const e of document.querySelectorAll('.s')) e.style.display = e.dataset.k.includes(v) ? '' : 'none';
+}}
+// Live updates: when the library changes, add what's new and leave the rest alone, so playback isn't interrupted.
+let version = '{version}', busy = false;
+const key = e => e.dataset.f || e.textContent;
+async function update() {{
+  if (busy) return;
+  busy = true;
+  try {{
+    const r = await fetch('/version'), v = await r.text();
+    if (!r.ok || v === version) return;
+    const page = await fetch('/');
+    if (!page.ok) return;
+    const doc = new DOMParser().parseFromString(await page.text(), 'text/html');
+    document.getElementById('top').innerHTML = doc.getElementById('top').innerHTML;
+    const list = document.getElementById('list'), fresh = [...doc.getElementById('list').children];
+    const keys = new Set(fresh.map(key));
+    for (const e of [...list.children]) if (!keys.has(key(e))) e.remove();
+    let at = list.firstElementChild;
+    for (const e of fresh) {{
+      if (at && key(at) === key(e)) at = at.nextElementSibling;
+      else {{
+        const n = list.insertBefore(document.importNode(e, true), at), player = n.querySelector('midi-player');
+        // The player looked for its piano roll before it was on the page: set it again to link them.
+        if (player) player.setAttribute('visualizer', player.getAttribute('visualizer'));
+      }}
+    }}
+    applyFilter();
+    version = v;
+  }} catch (e) {{  // Jamcorder is restarting: try again next time
+  }} finally {{ busy = false; }}
+}}
+setInterval(update, 3000);
+document.addEventListener('visibilitychange', () => {{ if (!document.hidden) update(); }});
 // Share panel: from/to in seconds -> link with the clip inside it -> copy
 async function share(b) {{
   const s = b.closest('.s'), p = s.querySelector('.share');
@@ -408,10 +444,17 @@ async function copyLink(b) {{
 </script></body></html>"""
 
 
+def version() -> str:
+    """Changes whenever the page would: a recording was added, or a new day started."""
+    p = HOME / INDEX
+    return f"{p.stat().st_mtime_ns if p.exists() else 0}-{dt.date.today()}"
+
+
 def render() -> str:
+    seen = version()  # read before the index, so a recording saved meanwhile is picked up by the next check
     rows = sorted(load_index(), key=lambda r: r["start"], reverse=True)
     body, day = [], None
-    for i, r in enumerate(rows):
+    for i, r in zip(range(len(rows), 0, -1), rows):  # oldest is 1, so ids stay put as recordings are added
         if r["start"][:10] != day:
             day = r["start"][:10]
             body.append(f"<h2>{dt.date.fromisoformat(day):%A %d %B %Y}</h2>")
@@ -438,7 +481,7 @@ def render() -> str:
     stats = (f'<div class="k"><div><b>{fmt(days[-1][1])}</b>today</div><div><b>{fmt(week)}</b>last 7 days</div>'
              f'<div><b>{streak}</b>day streak</div></div>'
              f'<div class="c">{bars}</div><div class="cl">{labels}</div>')
-    return PAGE.format(summary=summary, stats=stats, body="\n".join(body))
+    return PAGE.format(version=seen, summary=summary, stats=stats, body="\n".join(body))
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -447,12 +490,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path in ("/", "/index.html"):
-            data = render().encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            self.send(200, render(), "text/html")
+        elif self.path == "/version":
+            self.send(200, version())
         elif self.path.startswith("/share?"):
             self.share()
         elif self.path.startswith("/files/") and self.path.endswith(".mid"):
@@ -474,10 +514,14 @@ class Handler(SimpleHTTPRequestHandler):
                 status, text = 200, share_link(HOME / name, start, end)
             else:
                 status, text = 404, "That recording is missing."
+        self.send(status, text)
+
+    def send(self, status: int, text: str, kind: str = "text/plain") -> None:
         data = text.encode()
         self.send_response(status)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Type", f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
 

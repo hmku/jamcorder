@@ -8,7 +8,7 @@ file in `~/jamcorder-recordings/YYYY/MM/`, with nothing to press, and you browse
 git clone <this repo> ~/jamcorder && cd ~/jamcorder && ./install.sh
 ```
 Then bookmark **http://localhost:8765**: playback with a piano roll, downloads, practice time today and
-this week, a 14-day chart and your streak. The recorder and the page both run in the background, start
+this week, a 14-day chart and your streak. New recordings appear on the open page by themselves. The recorder and the page both run in the background, start
 at login and restart if they crash. The recorder reconnects if you unplug the keyboard.
 
 Options (re-run `./install.sh` with them):
