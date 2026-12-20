@@ -257,7 +257,7 @@ def play(path, quarter, bars, beats):
 def test_sheet_music_follows_a_drifting_tempo(tmp_path, beats):
     path = play(tmp_path, lambda b: .55 * (1 + .2 * math.sin(b / 9)) * (1 + .02 * (-1) ** b), 16, beats)
     xml, guess = sheet.make(path)
-    assert guess["meter"] == beats and guess["bars"] == 16 and guess["key"] == 0
+    assert guess["meter"] == f"{beats}/4" and guess["bars"] == 16 and guess["key"] == 0
     for bar in ET.fromstring(xml).iter("measure"):
         bass = [n for n in bar.iter("note") if n.findtext("staff") == "2" and n.find("pitch") is not None]
         assert int(bass[0].findtext("pitch/octave")) < 4 and bass[0].findtext("type") == "quarter"    # bass on beat 1
@@ -275,10 +275,48 @@ def test_every_bar_of_sheet_music_adds_up(tmp_path):
         for at, _, m in sorted(events, key=lambda e: e[:2]):
             r.feed(at, m)
         path = r.close()
-        for fix in ({}, {"meter": 3, "shift": 2}, {"speed": 2}, {"speed": .5, "shift": 1}):
+        for fix in ({}, {"meter": "3/4", "shift": 2}, {"meter": "6/8", "shift": 1}, {"meter": "12/8"}, {"speed": 2}, {"speed": .5, "shift": 1}):
             xml, guess = sheet.make(path, **fix)
             for bar in ET.fromstring(xml).iter("measure"):
-                size = int(bar.findtext("attributes/time/beats") or size // 12) * 12
+                if bar.find("attributes/time") is not None:
+                    size = int(bar.findtext("attributes/time/beats")) * (12 if bar.findtext("attributes/time/beat-type") == "4" else 4)
                 for staff in ("1", "2"):
                     notes = [n for n in bar.iter("note") if n.findtext("staff") == staff and n.find("chord") is None]
                     assert sum(int(n.findtext("duration")) for n in notes) == size, (seed, fix)
+
+
+@pytest.mark.parametrize("eighth", [.18, .26])
+def test_sheet_music_hears_six_eight(tmp_path, eighth):
+    """Bass on 1 and 4 of six eighths, a chord after each, a melody note on every eighth: 6/8, fast or slow."""
+    r, t, events = Recorder(tmp_path, idle=10, min_notes=1), 0.0, []
+    for e in range(16 * 6):
+        length = eighth * (1 + .15 * math.sin(e / 20))
+        notes = [(72, 76, 74, 79, 77, 76)[e % 6]] + ([43] if e % 3 == 0 else [55, 60] if e % 3 == 1 else [])
+        events += [(t, 1, on(n)) for n in notes] + [(t + length * .9, 0, off(n)) for n in notes]
+        t += length
+    for at, _, m in sorted(events, key=lambda e: e[:2]):
+        r.feed(at, m)
+    path = r.close()
+    xml, guess = sheet.make(path)
+    assert guess["meter"] == "6/8" and guess["bars"] == 16
+    bars = list(ET.fromstring(xml).iter("measure"))
+    assert bars[0].findtext("attributes/time/beats") == "6" and bars[0].findtext("attributes/time/beat-type") == "8"
+    for bar in bars:
+        bass = [n for n in bar.iter("note") if n.findtext("staff") == "2" and n.find("pitch") is not None]
+        assert int(bass[0].findtext("pitch/octave")) < 4    # bass on beat 1
+    xml, guess = sheet.make(path, meter="3/4")
+    assert guess["meter"] == "3/4" and guess["bars"] == 16
+
+
+def test_sheet_music_marks_sharps_flats_and_naturals(tmp_path):
+    """In C: F sharp, then F natural in the same bar, then F sharp again in the next bar."""
+    r, t = Recorder(tmp_path, idle=10, min_notes=1), 0.0
+    for b in range(8):
+        for n in (66, 65, 67, 64) if b % 2 else (60, 64, 67, 72):
+            r.feed(t, on(n)); r.feed(t, on(48)); r.feed(t + .45, off(n)); r.feed(t + .45, off(48))
+            t += .5
+    xml, guess = sheet.make(r.close(), meter="4/4")
+    assert guess["key"] == 0
+    marks = [(n.findtext("pitch/step"), n.findtext("pitch/alter"), n.findtext("accidental"))
+             for n in ET.fromstring(xml).iter("note") if n.findtext("staff") == "1" and n.find("pitch") is not None]
+    assert [m for m in marks if m[0] == "F"] == [("F", "1", "sharp"), ("F", None, "natural")] * 4

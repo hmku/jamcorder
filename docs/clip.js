@@ -33,7 +33,7 @@ const Clip = (() => {
       `<svg class="stop" viewBox="0 0 14 14"><path d="M2.5 1.5h3v11h-3zM8.5 1.5h3v11h-3z"/></svg></button>`;
 
     constructor(el, url) {
-      Object.assign(this, {el, url, position: 0, length: 0, state: '', trim: null, onTrim: () => {}});
+      Object.assign(this, {el, url, position: 0, length: 0, state: '', trim: null, onTrim: () => {}, onMove: () => {}});
       this.canvas = el.querySelector('canvas');
       this.button = el.querySelector('.play');
       this.timeLabel = el.querySelector('.time');
@@ -215,6 +215,7 @@ const Clip = (() => {
     }
 
     draw() {
+      this.onMove(this.position, this.state);
       this.timeLabel.textContent = this.position > 0 || this.state ? `${clock(this.position)} / ${clock(this.length)}` : '';
       this.canvas.setAttribute('aria-valuemax', Math.round(this.length));
       this.canvas.setAttribute('aria-valuenow', Math.round(this.position));

@@ -87,7 +87,7 @@ def chords(notes: list[Note]) -> list[Chord]:
         c.time = starts[len(starts) // 2]
         low = min(n.pitch for n in c.notes)
         near = [min(n.pitch for n in o.notes) for o in out[max(0, i - 8):i + 9] if o is not c and abs(o.time - c.time) < 1]
-        bass = low < 58 and all(low < p for p in near)
+        bass = low < 58 and all(low <= p for p in near)
         c.weight = .5 + .2 * min(4, len(c.notes)) + (2 if bass else 0) + .5 * (max(n.velocity for n in c.notes) / loud - 1)
     return out
 
@@ -96,14 +96,15 @@ def chords(notes: list[Note]) -> list[Chord]:
 
 PERIODS = [.3 * 1.04 ** i for i in range(38)]  # seconds per beat: 200 down to 47 a minute
 PLACES = [(0, 0), (1, 0), (1 / 2, 1), (1 / 4, 1.8), (3 / 4, 1.8), (1 / 3, 2.2), (2 / 3, 2.2)]  # in a beat, and how unlikely
+THREES = [(0, 0), (1, 0), (1 / 3, 1), (2 / 3, 1), (1 / 6, 1.8), (1 / 2, 1.8), (5 / 6, 1.8)]  # a beat of three eighths (6/8)
 BLUR = .035  # seconds a note is typically off
 
 
-def find_beats(cs: list[Chord]) -> list[float]:
-    """Times of the beats. Dynamic programming: best[j][period] is the cheapest way to have a beat on chord j."""
+def find_beats(cs: list[Chord], places: list[tuple[float, float]] = PLACES) -> tuple[float, list[float]]:
+    """How well beats fit, and their times. Dynamic programming: best[j][period] is the cheapest way to have a beat on chord j."""
     n, times = len(cs), [c.time for c in cs]
     if n < 2:
-        return [times[0], times[0] + .5]
+        return 0, [times[0], times[0] + .5]
     steps = range(-4, 5)
     prior = [.5 * (math.log(p / .58) / .45) ** 2 for p in PERIODS]
     change = {d: .5 * (d * math.log(1.04) / .06) ** 2 for d in steps}
@@ -141,7 +142,7 @@ def find_beats(cs: list[Chord]) -> list[float]:
                 for m in range(i + 1, j):
                     x = (times[m] - times[i]) / (gap if k == 1.5 else period)
                     beat, x = int(x), x % 1
-                    here, place = min((unlikely * cs[m].weight + .5 * ((x - at) * period / BLUR) ** 2, at) for at, unlikely in PLACES)
+                    here, place = min((unlikely * cs[m].weight + .5 * ((x - at) * period / BLUR) ** 2, at) for at, unlikely in places)
                     cost += min(here, 8)
                     if place in (0, 1):
                         filled.add(beat + place)
@@ -158,7 +159,7 @@ def find_beats(cs: list[Chord]) -> list[float]:
             near = min(times[i:j + 1], key=lambda t: abs(t - guess))
             beats.append(near if s == k or abs(near - guess) < .06 else guess)
         j, p = i, before
-    return beats[::-1]
+    return cost, beats[::-1]
 
 
 def extend(beats: list[float], first: float, last: float) -> list[float]:
@@ -181,8 +182,25 @@ def change_speed(beats: list[float], speed: float) -> list[float]:
     return beats[::2] if speed == .5 else beats
 
 
-def place(cs: list[Chord], beats: list[float]) -> None:
-    """Moves every chord to the nearest simple place in its beat."""
+def regrid(beats: list[float], factor: float, anchor: int) -> list[float]:
+    """Beats `factor` times as long, one of them on beat `anchor`: 1.5 turns quarter notes into the dotted quarters of 6/8,
+    2/3 turns them back."""
+    def time(x: float) -> float:
+        i = max(0, min(len(beats) - 2, int(math.floor(x))))
+        return beats[i] + (x - i) * (beats[i + 1] - beats[i])
+    x = anchor - factor * math.floor(anchor / factor)
+    out = []
+    while x <= len(beats) - 1 + 1e-9:
+        out.append(time(x))
+        x += factor
+    return out if len(out) > 1 else [beats[0], beats[0] + factor * (beats[1] - beats[0])]
+
+
+SPLITS = {False: {1: 0, 2: .5, 4: 2, 3: 2.5}, True: {1: 0, 3: .5, 6: 2, 2: 2.5}}  # ways to divide a beat, and how unlikely
+
+
+def place(cs: list[Chord], beats: list[float], compound: bool = False) -> None:
+    """Moves every chord to the nearest simple place in its beat. A compound beat (6/8) divides into three eighths."""
     inside: dict[int, list[tuple[float, Chord]]] = {}
     for c in cs:
         b = max(0, min(len(beats) - 2, bisect.bisect_right(beats, c.time + 1e-6) - 1))
@@ -193,14 +211,14 @@ def place(cs: list[Chord], beats: list[float]) -> None:
         def cost(parts: int) -> float:
             spots = [round(x * parts) for x, _ in here]
             off = sum(.5 * ((x - s / parts) * length / BLUR) ** 2 for (x, _), s in zip(here, spots))
-            return off + {1: 0, 2: .5, 4: 2, 3: 2.5}[parts] + 4 * (len(spots) - len(set(spots)))
-        parts = min((1, 2, 4, 3), key=cost)
+            return off + SPLITS[compound][parts] + 4 * (len(spots) - len(set(spots)))
+        parts = min(SPLITS[compound], key=cost)
         for x, c in here:
             c.at = b * Q + round(x * parts) * Q // parts
 
 
-def find_bars(cs: list[Chord], beats: int, meter: int | None) -> tuple[int, list[int]]:
-    """Beats in a bar (3 or 4), and the beats where bars start. A few bars may be longer or shorter, where the playing was."""
+def find_bars(cs: list[Chord], beats: int, choices: list[int]) -> tuple[int, list[int]]:
+    """Beats in a bar (one of the choices), and the beats where bars start. A few bars may be longer or shorter, where the playing was."""
     strength = [0.0] * beats
     before: set[int] = set()
     for c in cs:
@@ -226,7 +244,31 @@ def find_bars(cs: list[Chord], beats: int, meter: int | None) -> tuple[int, list
             b = best[b][1]
             starts.append(b)
         return score * m - (.1 * beats if m == 3 else 0), starts[::-1]  # fewer, longer bars have fewer chances to score
-    return max(((*lay(m), m) for m in ([meter] if meter else [4, 3])), key=lambda x: x[0])[:0:-1]
+    return max(((*lay(m), m) for m in choices), key=lambda x: x[0])[:0:-1]
+
+
+METERS = {"2/4": (2, False), "3/4": (3, False), "4/4": (4, False), "6/8": (2, True), "9/8": (3, True), "12/8": (4, True)}
+
+
+def find_meter(cs: list[Chord], beats: list[float], want: str | None, felt: bool) -> tuple[str, list[float], list[int]]:
+    """The time signature, the beats (redrawn if the beat had to change, as from quarters to the dotted quarters of 6/8),
+    and the beats where bars start. Places the chords on those beats."""
+    place(cs, beats, felt)
+    count = lambda: max(1, cs[-1].at // Q + 1)
+    if want is None:
+        if felt:
+            place(cs, beats, True)
+            n, starts = find_bars(cs, count(), [2, 3])  # 12/8 looks like two bars of 6/8: only if asked for
+            return {2: "6/8", 3: "9/8", 4: "12/8"}[n], beats, starts
+        n, starts = find_bars(cs, count(), [4, 3])
+        return f"{n}/4", beats, starts
+    n, compound = METERS[want]
+    if compound != felt:  # change the beat, keeping the bar lines where they'd fall
+        _, starts = find_bars(cs, count(), [2 if felt else 3])
+        beats = regrid(beats, 2 / 3 if felt else 1.5, starts[0])
+        beats = extend(beats, cs[0].time, max(n.start for c in cs for n in c.notes) + 1)
+    place(cs, beats, compound)
+    return want, beats, find_bars(cs, count(), [n])[1]
 
 
 # ---------------------------------------------------------------- hands and key
@@ -318,15 +360,31 @@ def line(cs: list[Chord], beats: list[float], right: bool) -> list[Event]:
     return out
 
 
+COMPOUND = {2: ("16th", 0), 4: ("eighth", 0), 6: ("eighth", 1), 8: ("quarter", 0), 12: ("quarter", 1), 24: ("half", 1),
+            48: ("whole", 1)}
 NAMES = {3: ("16th", 0), 6: ("eighth", 0), 9: ("eighth", 1), 12: ("quarter", 0), 18: ("quarter", 1), 24: ("half", 0),
          36: ("half", 1), 48: ("whole", 0), 4: ("eighth", 0), 8: ("quarter", 0)}
 
 
-def pieces(start: int, end: int, meter: int) -> list[tuple[int, int]]:
+def pieces(start: int, end: int, meter: int, compound: bool = False) -> list[tuple[int, int]]:
     """Cuts a stretch within one bar into lengths that can be written, keeping the beats easy to see."""
     out = []
     while start < end:
         into, left = start % Q, end - start
+        if compound:  # a beat is three eighths of 4 ticks
+            if into == 0 and left >= Q:
+                size = 48 if meter == 4 and start == 0 and left >= 48 else 24 if left >= 24 and start % 24 == 0 else Q
+            elif into == 0:
+                size = 8 if left >= 8 else left
+            elif into % 4 == 0:
+                size = min(left, 8 if into == 4 else 4)
+            else:
+                size = 2
+            if size not in COMPOUND:
+                raise ValueError(f"a note came out {size} long")
+            out.append((start, start + size))
+            start += size
+            continue
         if into == 0:
             size = next((s for s in (48, 36, 24, 12) if s <= left and not (s == 24 and meter == 4 and start % 24)), None) or left
             if left >= 18 and left < 24 and left % Q == 6:
@@ -342,8 +400,14 @@ def pieces(start: int, end: int, meter: int) -> list[tuple[int, int]]:
     return out
 
 
-def bar_xml(events: list[Event], lo: int, hi: int, staff: int, key: int) -> str:
-    """One staff of one bar."""
+ACCIDENTALS = {-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"}
+
+
+def bar_xml(events: list[Event], lo: int, hi: int, staff: int, key: int, compound: bool = False, zero: int = 0) -> str:
+    """One staff of one bar. Each note's id says when it starts, in ticks from `zero`, so the page can follow along."""
+    names = COMPOUND if compound else NAMES
+    signed = {step: 1 for step in "FCGDAEB"[:max(0, key)]} | {step: -1 for step in "BEADGCF"[:max(0, -key)]}
+    marked: dict[tuple[str, int], int] = {}  # what a sharp, flat or natural earlier in the bar has made of a line
     size = hi - lo
     meter = size // Q
     segments: list[tuple[int, int, list[int], bool, bool]] = []  # start, end, pitches, tied from, tied to
@@ -352,31 +416,31 @@ def bar_xml(events: list[Event], lo: int, hi: int, staff: int, key: int) -> str:
         if e.end <= lo or e.start >= hi:
             continue
         a, b = max(e.start, lo), min(e.end, hi)
-        segments += [(s, t, [], False, False) for s, t in pieces(at - lo, a - lo, meter)]
-        segments += [(s, t, e.pitches, s + lo > e.start, t + lo < e.end) for s, t in pieces(a - lo, b - lo, meter)]
+        segments += [(s, t, [], False, False) for s, t in pieces(at - lo, a - lo, meter, compound)]
+        segments += [(s, t, e.pitches, s + lo > e.start, t + lo < e.end) for s, t in pieces(a - lo, b - lo, meter, compound)]
         at = b
     if at == lo:
         return f'<note><rest measure="yes"/><duration>{size}</duration><voice>{staff}</voice><staff>{staff}</staff></note>'
-    segments += [(s, t, [], False, False) for s, t in pieces(at - lo, hi - lo, meter)]
+    segments += [(s, t, [], False, False) for s, t in pieces(at - lo, hi - lo, meter, compound)]
 
-    threes = {s // Q for s, t, *_ in segments if s % Q in (4, 8) or t % Q in (4, 8)}
+    threes = set() if compound else {s // Q for s, t, *_ in segments if s % Q in (4, 8) or t % Q in (4, 8)}
     short = {s // Q for s, t, *_ in segments if (t - s) % 6 and s // Q not in threes}
 
     def group(s: int) -> int:  # what's joined by a beam: a beat, or two when they're plain eighth notes
         b = s // Q
         pair = b - b % 2
-        return pair if meter == 4 and not {pair, pair + 1} & (threes | short) else b
+        return pair if meter == 4 and not compound and not {pair, pair + 1} & (threes | short) else b
     out = []
     for i, (s, t, pitches, tied_from, tied_to) in enumerate(segments):
         triplet = s // Q in threes and (t - s) in (4, 8)
-        kind, dots = NAMES[t - s]
+        kind, dots = names[t - s]
 
         def joins(j: int, level: int) -> bool:
             if not 0 <= j < len(segments) or not segments[j][2]:
                 return False
             longest = 6 if level == 1 else 3
             size_j = segments[j][1] - segments[j][0]
-            small = size_j <= longest or (level == 1 and size_j == 9)
+            small = size_j <= longest or (level == 1 and size_j == 9 and not compound)
             if segments[j][0] // Q in threes:
                 small = level == 1 and size_j == 4
             return small and group(segments[j][0]) == group(s)
@@ -396,35 +460,40 @@ def bar_xml(events: list[Event], lo: int, hi: int, staff: int, key: int) -> str:
             if t % Q == 0:
                 notation += '<tuplet type="stop"/>'
         for k, pitch in enumerate(pitches or [None]):
-            body, ties, marks = "<rest/>", "", notation if k == 0 else ""
+            body, ties, marks, sign = "<rest/>", "", notation if k == 0 else "", ""
             if pitch is not None:
                 step, alter, octave = spell(pitch, key)
+                if not tied_from and marked.get((step, octave), signed.get(step, 0)) != alter:
+                    marked[step, octave] = alter
+                    sign = f"<accidental>{ACCIDENTALS[alter]}</accidental>"
                 body = f"<pitch><step>{step}</step>" + (f"<alter>{alter}</alter>" if alter else "") + f"<octave>{octave}</octave></pitch>"
                 for yes, word in ((tied_from, "stop"), (tied_to, "start")):
                     if yes:
                         ties += f'<tie type="{word}"/>'
                         marks += f'<tied type="{word}"/>'
-            out.append("<note>" + ("<chord/>" if k else "") + body + f"<duration>{t - s}</duration>{ties}<voice>{staff}</voice><type>{kind}</type>"
-                       + "<dot/>" * dots
+            out.append(f'<note id="j{lo + s - zero}-{staff}-{k}">' + ("<chord/>" if k else "") + body + f"<duration>{t - s}</duration>{ties}<voice>{staff}</voice><type>{kind}</type>"
+                       + "<dot/>" * dots + sign
                        + ("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>" if triplet else "")
                        + f"<staff>{staff}</staff>" + (beams if k == 0 else "") + (f"<notations>{marks}</notations>" if marks else "") + "</note>")
     return "".join(out)
 
 
-def make(path: Path, title: str = "", meter: int | None = None, shift: int = 0, speed: float = 1) -> tuple[str, dict]:
-    """The sheet music, and what was guessed. The last three correct a wrong guess: beats in a bar, beats to move the
-    bar lines by, and twice (2) or half (.5) as many beats."""
+def make(path: Path, title: str = "", meter: str | None = None, shift: int = 0, speed: float = 1) -> tuple[str, dict]:
+    """The sheet music, and what was guessed. The last three correct a wrong guess: the time signature ("6/8"), beats
+    to move the bar lines by, and twice (2) or half (.5) as many beats."""
     notes = read(path)
     if not notes:
         raise ValueError("there are no notes in it")
     if notes[-1].start > LONGEST:
         raise ValueError(f"it's longer than {LONGEST // 60} minutes")
     cs = chords(notes)
-    beats = change_speed(extend(find_beats(cs), cs[0].time, notes[-1].start + 1), speed)
+    (in_twos, beats), (in_threes, threes) = find_beats(cs), find_beats(cs, THREES)
+    felt = in_threes < in_twos - 1  # the beat divides into three
+    beats = change_speed(extend(threes if felt else beats, cs[0].time, notes[-1].start + 1), speed)
     beats = extend(beats, cs[0].time, notes[-1].start + 1)
-    place(cs, beats)
+    signature, beats, starts = find_meter(cs, beats, meter, felt)
+    meter, compound = METERS[signature]
     split_hands(cs)
-    meter, starts = find_bars(cs, max(1, cs[-1].at // Q + 1), meter)
     starts = [b + shift for b in starts]
     while starts[0] > cs[0].at // Q:  # the notes before the first full bar go in a partly empty one
         starts.insert(0, starts[0] - meter)
@@ -438,6 +507,7 @@ def make(path: Path, title: str = "", meter: int | None = None, shift: int = 0, 
             e.end = min(e.end, starts[-1])
     gaps = sorted(b - a for a, b in zip(beats, beats[1:]))
     bpm = round(60 / gaps[len(gaps) // 2])
+    per_quarter = 8 if compound else Q
 
     xml = ['<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" '
            '"http://www.musicxml.org/dtds/partwise.dtd">\n<score-partwise version="4.0">'
@@ -446,26 +516,30 @@ def make(path: Path, title: str = "", meter: int | None = None, shift: int = 0, 
     before = None
     for i, (lo, hi) in enumerate(zip(starts, starts[1:])):
         xml.append(f'\n<measure number="{i + 1}">')
-        time = f"<time><beats>{(hi - lo) // Q}</beats><beat-type>4</beat-type></time>" if hi - lo != before else ""
+        time = (f"<time><beats>{(hi - lo) // Q * (3 if compound else 1)}</beats><beat-type>{8 if compound else 4}</beat-type></time>"
+                if hi - lo != before else "")
         before = hi - lo
         if i == 0:
-            xml.append(f"<attributes><divisions>{Q}</divisions><key><fifths>{key}</fifths></key>{time}"
+            xml.append(f"<attributes><divisions>{per_quarter}</divisions><key><fifths>{key}</fifths></key>{time}"
                        '<staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>'
                        '<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>'
-                       f'<per-minute>{bpm}</per-minute></metronome></direction-type><sound tempo="{bpm}"/></direction>')
+                       + ("<beat-unit-dot/>" if compound else "") + f'<per-minute>{bpm}</per-minute></metronome></direction-type>'
+                       f'<sound tempo="{bpm * 1.5 if compound else bpm}"/></direction>')
         elif time:
             xml.append(f"<attributes>{time}</attributes>")
-        xml.append(bar_xml(hands[0], lo, hi, 1, key))
+        xml.append(bar_xml(hands[0], lo, hi, 1, key, compound, starts[0]))
         xml.append(f"<backup><duration>{hi - lo}</duration></backup>")
-        xml.append(bar_xml(hands[1], lo, hi, 2, key))
+        xml.append(bar_xml(hands[1], lo, hi, 2, key, compound, starts[0]))
         xml.append("</measure>")
     xml.append("\n</part></score-partwise>\n")
-    return "".join(xml), {"meter": meter, "bpm": bpm, "key": key, "bars": len(starts) - 1}
+    # To follow along while it plays: when each beat was played, and where bars start, in ticks from the first bar (tick 0 is beat 0).
+    timing = {"beats": [round(b, 3) for b in beats], "start": starts[0], "bars": [b - starts[0] for b in starts], "per_beat": Q}
+    return "".join(xml), {"meter": signature, "beats_in_bar": meter, "bpm": bpm, "key": key, "bars": len(starts) - 1, "timing": timing}
 
 
-if __name__ == "__main__":  # python sheet.py FILE.mid TITLE METER SHIFT SPEED (METER 0: guess it)
+if __name__ == "__main__":  # python sheet.py FILE.mid TITLE METER SHIFT SPEED (METER like 6/8, or 0 to guess it)
     try:
-        music, guessed = make(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]) or None, int(sys.argv[4]), float(sys.argv[5]))
+        music, guessed = make(Path(sys.argv[1]), sys.argv[2], sys.argv[3] if sys.argv[3] in METERS else None, int(sys.argv[4]), float(sys.argv[5]))
     except ValueError as e:
         sys.exit(str(e))
     json.dump({"xml": music, **guessed}, sys.stdout)

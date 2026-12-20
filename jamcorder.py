@@ -537,8 +537,8 @@ class Handler(SimpleHTTPRequestHandler):
         if not row or not (HOME / row["file"]).is_file():
             return self.send(404, "That recording is missing.")
         try:
-            meter, shift, speed = int(ask.get("meter", 0)), int(ask.get("shift", 0)), float(ask.get("speed", 1))
-            if meter not in (0, 3, 4) or not 0 <= shift < 4 or speed not in (.5, 1, 2):
+            meter, shift, speed = ask.get("meter") or "0", int(ask.get("shift", 0)), float(ask.get("speed", 1))
+            if meter not in ("0", "2/4", "3/4", "4/4", "6/8", "9/8", "12/8") or not 0 <= shift < 4 or speed not in (.5, 1, 2):
                 return self.send(400, "That didn't work. Refresh the page and try again.")
             start = dt.datetime.fromisoformat(row["start"])
             title = f"{start:%B} {start.day}, {start.year}, {start.hour % 12 or 12}:{start:%M %p}"

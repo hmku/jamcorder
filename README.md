@@ -39,7 +39,9 @@ clip packed inside, which some apps cut off. The player is `docs/index.html`, se
 
 ## Sheet music
 Click **Sheet music** next to a recording. It's a rough first draft: the beat, bars, hands and key are all guessed from your
-playing, so steady playing comes out best. If the guess is off, change 3/4 or 4/4, move the bar lines, or use fewer or more beats.
+playing, so steady playing comes out best. It tells beats split in two (2/4, 3/4, 4/4) from beats split in three (6/8, 9/8,
+12/8). If the guess is off, pick another time signature, move the bar lines, or use fewer or more beats. While a recording
+plays, a bar moves along the music; click the music to play from that spot.
 **Download score** saves a MusicXML file, which [MuseScore](https://musescore.org) (free) can open, edit and print. Drawing the
 page needs the internet. The guessing is in `sheet.py`.
 

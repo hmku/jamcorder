@@ -135,6 +135,78 @@ function loadEngraver() {
   });
 }
 
+/** A bar that moves over the sheet music as the recording plays, and clicking the music to play from there. */
+function following(paper, clip, timing) {
+  const {beats, start, bars, per_beat: Q} = timing;
+  const NS = 'http://www.w3.org/2000/svg', systems = [];
+  // Where in the music each moment is: ticks from the first bar, then across to where that is on the page.
+  const tickAt = t => {
+    let i = beats.findIndex((b, k) => k === beats.length - 2 || beats[k + 1] > t);
+    i = Math.max(0, i);
+    return (i + (t - beats[i]) / (beats[i + 1] - beats[i])) * Q - start;
+  };
+  const timeAt = tick => {
+    const x = (tick + start) / Q, i = Math.max(0, Math.min(beats.length - 2, Math.floor(x)));
+    return beats[i] + (x - i) * (beats[i + 1] - beats[i]);
+  };
+  let n = -1;  // which bar
+  for (const sys of paper.querySelectorAll('g.system')) {
+    const box = sys.getBBox(), spots = new Map();
+    for (const m of sys.querySelectorAll('g.measure')) {
+      const mb = m.getBBox();
+      if (bars[++n + 1] === undefined) continue;
+      let first = Infinity;
+      for (const e of m.querySelectorAll('g.note, g.rest')) {
+        const tick = +e.id.match(/^j(-?\d+)-/)?.[1];
+        if (Number.isNaN(tick)) continue;
+        const b = e.getBBox(), x = b.x + b.width / 2;
+        spots.set(tick, Math.min(spots.get(tick) ?? Infinity, x));
+        first = Math.min(first, b.x);
+      }
+      if (!spots.has(bars[n])) spots.set(bars[n], first < Infinity ? first : mb.x + mb.width * .1);
+      spots.set(bars[n + 1] - .001, mb.x + mb.width);
+    }
+    const points = [...spots].sort((a, b) => a[0] - b[0]);
+    if (points.length) systems.push({points, top: box.y, height: box.height, g: sys});
+  }
+  if (!systems.length) return () => {};
+  const page = systems[0].g.closest('g.page-margin') || systems[0].g.parentNode;
+  const bar = document.createElementNS(NS, 'rect');
+  bar.setAttribute('class', 'now');
+  bar.setAttribute('width', 110);
+  page.append(bar);
+  let shown = null;
+  const move = (position, state) => {
+    if (!(position > 0 || state === 'playing') || !paper.isConnected) { bar.style.display = 'none'; shown = null; return; }
+    const tick = tickAt(position);
+    const s = systems.findLast(s => s.points[0][0] <= tick) || systems[0], p = s.points;
+    const k = Math.max(0, p.findLastIndex(([t]) => t <= tick));
+    const [t0, x0] = p[k], [t1, x1] = p[Math.min(k + 1, p.length - 1)];
+    const x = t1 > t0 ? x0 + (x1 - x0) * Math.min(1, Math.max(0, (tick - t0) / (t1 - t0))) : x0;
+    bar.style.display = '';
+    bar.setAttribute('x', x - 55);
+    bar.setAttribute('y', s.top - 60);
+    bar.setAttribute('height', s.height + 120);
+    if (s !== shown && state === 'playing') {  // a new line: keep it on screen
+      const r = bar.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > innerHeight) bar.scrollIntoView({block: 'center', behavior: 'smooth'});
+    }
+    shown = s;
+  };
+  paper.onclick = e => {
+    const m = page.getScreenCTM();
+    if (!m) return;
+    const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    const s = systems.find(s => at.y < s.top + s.height + 150) || systems.at(-1), p = s.points;
+    const k = Math.max(0, p.findLastIndex(([, x]) => x <= at.x));
+    const [t0, x0] = p[k], [t1, x1] = p[Math.min(k + 1, p.length - 1)];
+    const tick = x1 > x0 ? t0 + (t1 - t0) * Math.min(1, Math.max(0, (at.x - x0) / (x1 - x0))) : t0;
+    clip.seek(Math.max(0, timeAt(tick)));
+    clip.draw();
+  };
+  return move;
+}
+
 /** Sheet music, guessed from the playing, with ways to correct the guess. */
 function writing(el, r) {
   const panel = el.querySelector('.sheet'), q = s => panel.querySelector(s);
@@ -153,22 +225,25 @@ function writing(el, r) {
         header: 'none', footer: 'none', pageMarginLeft: 60, pageMarginRight: 60, pageMarginTop: 60, pageMarginBottom: 60, svgViewBox: true});
       if (!tool.loadData(got.xml)) throw new Error('Couldn’t draw this one.');
       q('.paper').innerHTML = Array.from({length: tool.getPageCount()}, (_, i) => tool.renderToSVG(i + 1)).join('');
+      const move = following(q('.paper'), el.clip, got.timing);
+      el.clip.onMove = (at, state) => { if (!panel.hidden) move(at, state); };
+      el.clip.draw();
       q('select').value = got.meter;
       q('.half').disabled = fix.speed === .5;
       q('.double').disabled = fix.speed === 2;
-      info.textContent = `A rough guess: ${got.meter}/4, about ${got.bpm} beats a minute`;
+      info.textContent = `A rough guess: ${got.meter}, about ${got.bpm} beats a minute. Click the music to play from there.`;
     } catch (e) { if (mine === turn) info.textContent = e.message; }
   };
   el.querySelector('.score').onclick = () => {
     panel.hidden = !panel.hidden;
     if (panel.hidden || score) return;
     panel.innerHTML = `<div class="tools"><span class="soft info" role="status"></span>
-      <select aria-label="Beats in a bar"><option value="4">4/4</option><option value="3">3/4</option></select>
+      <select aria-label="Time signature">${['2/4', '3/4', '4/4', '6/8', '9/8', '12/8'].map(m => `<option>${m}</option>`).join('')}</select>
       <button class="shift" title="Start each bar one beat later">Move bar lines</button>
       <button class="half" title="Half as many beats">Fewer beats</button><button class="double" title="Twice as many beats">More beats</button>
       <a class="button save" download title="Opens in MuseScore and other notation apps">Download score</a></div><div class="paper"></div>`;
-    q('select').onchange = e => { fix = {...fix, meter: +e.target.value, shift: 0}; draw(); };
-    q('.shift').onclick = () => { const m = score?.meter || 4; fix = {...fix, meter: m, shift: (fix.shift + 1) % m}; draw(); };
+    q('select').onchange = e => { fix = {...fix, meter: e.target.value, shift: 0}; draw(); };
+    q('.shift').onclick = () => { if (!score) return; fix = {...fix, meter: score.meter, shift: (fix.shift + 1) % score.beats_in_bar}; draw(); };
     q('.half').onclick = () => { fix = {...fix, shift: 0, speed: fix.speed / 2}; draw(); };
     q('.double').onclick = () => { fix = {...fix, shift: 0, speed: fix.speed * 2}; draw(); };
     draw();
