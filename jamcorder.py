@@ -13,8 +13,10 @@ a session starts; after a stretch of silence (default 10 s) it is saved as a
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import html
+import io
 import json
 import os
 import queue
@@ -24,6 +26,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import zlib
 from dataclasses import dataclass, field
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,6 +35,7 @@ import mido
 
 HOME = Path(os.environ.get("JAMCORDER_DIR", Path.home() / "jamcorder-recordings"))
 INDEX = "sessions.jsonl"
+PLAYER_URL = "https://hmku.github.io/jamcorder/"  # docs/index.html, plays the clip packed into the link
 TICKS_PER_BEAT = 480
 TEMPO = 500_000  # µs per beat = 120 bpm -> 960 ticks per second
 TICKS_PER_SEC = TICKS_PER_BEAT * 1_000_000 / TEMPO
@@ -318,6 +322,52 @@ def cmd_stats(a: argparse.Namespace) -> None:
           f"{sum(r['notes'] for r in rows):,} notes. Current streak: {streak} day(s).")
 
 
+# ---------------------------------------------------------------- sharing
+
+def cut(mid: mido.MidiFile, start: float, end: float) -> mido.MidiFile:
+    """The part of one of our recordings between two times (seconds), without its title (which has the date)."""
+    lo, hi = round(start * TICKS_PER_SEC), round(end * TICKS_PER_SEC)
+    state: dict[tuple, mido.Message] = {}  # pedal, instrument, etc. already set when the clip starts
+    events: list[tuple[int, mido.Message]] = []
+    held: set[tuple[int, int]] = set()
+    t = 0
+    for msg in mido.merge_tracks(mid.tracks):
+        t += msg.time
+        if msg.is_meta or t >= hi:
+            continue
+        is_note = msg.type in ("note_on", "note_off")
+        if t < lo:
+            if not is_note and msg.type != "polytouch":
+                state[(msg.type, msg.channel, getattr(msg, "control", None))] = msg
+            continue
+        if is_note:
+            key = (msg.channel, msg.note)
+            if msg.type == "note_on" and msg.velocity > 0:
+                held.add(key)
+            elif key in held:
+                held.discard(key)
+            else:
+                continue  # its note started before the clip
+        events.append((t - lo, msg))
+    last = min(hi, t) - lo
+    events = [(0, m) for m in state.values()] + events
+    events += [(last, mido.Message("note_off", channel=ch, note=n, velocity=0)) for ch, n in sorted(held)]
+    out = mido.MidiFile(ticks_per_beat=TICKS_PER_BEAT)
+    tr = mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=TEMPO, time=0)])
+    out.tracks.append(tr)
+    prev = 0
+    for at, msg in events:
+        tr.append(msg.copy(time=at - prev))
+        prev = at
+    return out
+
+
+def share_link(path: Path, start: float, end: float) -> str:
+    buf = io.BytesIO()
+    cut(mido.MidiFile(path), start, end).save(file=buf)
+    return PLAYER_URL + "#1." + base64.urlsafe_b64encode(zlib.compress(buf.getvalue(), 9)).decode().rstrip("=")
+
+
 # ---------------------------------------------------------------- web UI
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Jamcorder</title>
@@ -326,10 +376,36 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Jamcorder</tit
 <style>body{{font:15px -apple-system,system-ui,sans-serif;max-width:900px;margin:2em auto;padding:0 1em;color:#222}}
 h2{{margin-top:2em;border-bottom:1px solid #ddd}}.s{{margin:1em 0}}.m{{color:#666;font-size:13px}}
 midi-player{{width:100%}}midi-visualizer{{max-height:160px;overflow:auto;background:#fafafa}}
-input{{width:100%;box-sizing:border-box;padding:.5em;font-size:15px}}.k{{display:flex;gap:2em;margin:1em 0}}.k div b{{display:block;font-size:24px}}.c{{display:flex;align-items:flex-end;gap:4px;height:110px;margin:1em 0 .3em}}.c div{{flex:1;background:#4a7bd0;border-radius:3px 3px 0 0;min-height:2px}}.cl{{display:flex;gap:4px;font-size:11px;color:#888}}.cl span{{flex:1;text-align:center}}</style></head><body>
+input{{width:100%;box-sizing:border-box;padding:.5em;font-size:15px}}.k{{display:flex;gap:2em;margin:1em 0}}.k div b{{display:block;font-size:24px}}.c{{display:flex;align-items:flex-end;gap:4px;height:110px;margin:1em 0 .3em}}.c div{{flex:1;background:#4a7bd0;border-radius:3px 3px 0 0;min-height:2px}}.cl{{display:flex;gap:4px;font-size:11px;color:#888}}.cl span{{flex:1;text-align:center}}.share input{{width:5em}}.share .u{{width:100%;margin:.5em 0}}</style></head><body>
 <h1>🎹 Jamcorder</h1><p class="m">{summary}</p>{stats}
 <input placeholder="filter by date, e.g. 2026-12" oninput="for(const e of document.querySelectorAll('.s'))e.style.display=e.dataset.k.includes(this.value)?'':'none'">
-{body}</body></html>"""
+{body}
+<script>
+// Share panel: from/to in seconds -> link with the clip inside it -> copy
+async function share(b) {{
+  const s = b.closest('.s'), p = s.querySelector('.share');
+  if (b.dataset.toggle && !p.hidden) {{ p.hidden = true; return; }}
+  p.hidden = false;
+  const [from, to] = p.querySelectorAll('input[type=number]'), u = p.querySelector('.u'), n = p.querySelector('.n');
+  u.value = ''; n.textContent = 'Making link…';
+  const run = p.run = {{}};
+  try {{
+    const q = new URLSearchParams({{file: s.dataset.f, from: from.value, to: to.value}});
+    const r = await fetch('/share?' + q), text = await r.text();
+    if (p.run !== run) return;  // a newer edit replaced this one
+    if (!r.ok) throw new Error(text);
+    u.value = text;
+    n.textContent = text.length > 8000 ? 'This link is long (' + text.length.toLocaleString() + ' characters), and some apps may cut it off. Try a shorter part.' : '';
+  }} catch (e) {{ if (p.run === run) n.textContent = e.message; }}
+}}
+async function copyLink(b) {{
+  const u = b.closest('.share').querySelector('.u');
+  if (!u.value) return;
+  u.select();
+  try {{ await navigator.clipboard.writeText(u.value); }} catch (e) {{ document.execCommand('copy'); }}
+  b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy link', 1500);
+}}
+</script></body></html>"""
 
 
 def render() -> str:
@@ -341,9 +417,14 @@ def render() -> str:
             body.append(f"<h2>{dt.date.fromisoformat(day):%A %d %B %Y}</h2>")
         src = "/files/" + urllib.parse.quote(r["file"])
         body.append(
-            f'<div class="s" data-k="{html.escape(r["start"])}"><b>{r["start"][11:16]}</b> '
+            f'<div class="s" data-k="{html.escape(r["start"])}" data-f="{html.escape(r["file"])}"><b>{r["start"][11:16]}</b> '
             f'<span class="m">{fmt(r["duration_s"])} · {r["notes"]} notes · '
-            f'<a href="{src}" download>download .mid</a></span>'
+            f'<a href="{src}" download>download .mid</a></span> '
+            f'<button data-toggle="1" onclick="share(this)">Share</button>'
+            f'<div class="share m" hidden>from <input type="number" min="0" step="any" value="0" onchange="share(this)"> '
+            f'to <input type="number" min="0" step="any" value="{r["duration_s"]}" onchange="share(this)"> seconds '
+            f'<input class="u" readonly aria-label="link"><button onclick="copyLink(this)">Copy link</button> '
+            f'<span class="n"></span></div>'
             f'<midi-player src="{src}" sound-font visualizer="#v{i}"></midi-player>'
             f'<midi-visualizer type="piano-roll" id="v{i}" src="{src}"></midi-visualizer></div>')
     total = sum(r["duration_s"] for r in rows)
@@ -372,11 +453,33 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+        elif self.path.startswith("/share?"):
+            self.share()
         elif self.path.startswith("/files/") and self.path.endswith(".mid"):
             self.path = self.path[len("/files"):]
             super().do_GET()
         else:
             self.send_error(404)
+
+    def share(self) -> None:
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        try:
+            name, start, end = q["file"][0], float(q["from"][0]), float(q["to"][0])
+            if not 0 <= start < end < float("inf"):
+                raise ValueError
+        except (KeyError, ValueError):
+            status, text = 400, "Pick a start time before the end time."
+        else:
+            if name in {r["file"] for r in load_index()} and (HOME / name).is_file():
+                status, text = 200, share_link(HOME / name, start, end)
+            else:
+                status, text = 404, "That recording is missing."
+        data = text.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def log_message(self, *_: object) -> None:
         pass

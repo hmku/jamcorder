@@ -1,13 +1,16 @@
 """Simulates a practice session with fake timestamps and checks the saved file."""
+import base64
+import io
 import json
 import subprocess
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 import mido
 
-from jamcorder import TICKS_PER_SEC, Backup, Recorder
+from jamcorder import PLAYER_URL, TICKS_PER_SEC, Backup, Recorder, share_link
 
 
 def on(n, v=80):
@@ -97,3 +100,28 @@ def test_backup_retries_then_pushes_each_recording():
     wait_for(2)
     b.stop()
     assert not b.is_alive()
+
+
+def test_share_link_holds_just_the_chosen_part():
+    r = Recorder(Path(tempfile.mkdtemp()), idle=10, min_notes=3)
+    r.feed(0, on(60)); r.feed(0.5, ped(127)); r.feed(1.5, off(60))
+    r.feed(2, on(62)); r.feed(2.5, off(62))
+    r.feed(3, on(64)); r.feed(5, off(64))             # still held where the clip ends
+    r.feed(6, on(65)); r.feed(6.5, off(65)); r.feed(7, ped(0))
+    path = r.tick(20)
+
+    def unpack(link):
+        head, data = link.split("#1.")
+        assert head == PLAYER_URL
+        return mido.MidiFile(file=io.BytesIO(zlib.decompress(base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)))))
+
+    clip, t, got = unpack(share_link(path, 1, 4)), 0.0, []
+    for m in clip:
+        t += m.time
+        if not m.is_meta:
+            got.append((round(t, 2), m.type, getattr(m, "note", getattr(m, "value", None))))
+    assert got == [(0, "control_change", 127), (1, "note_on", 62), (1.5, "note_off", 62),
+                   (2, "note_on", 64), (3, "note_off", 64)]
+    assert not any(m.type == "track_name" for m in clip)   # no date in shared clips
+    whole = [m.note for m in unpack(share_link(path, 0, 99)) if m.type == "note_on"]
+    assert whole == [60, 62, 64, 65]

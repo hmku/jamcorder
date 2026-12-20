@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A clip from Jamcorder</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta property="og:title" content="A piano clip from Jamcorder">
+<meta property="og:description" content="Open to listen.">
+<!-- The whole clip is in the link after the "#", which browsers never send to the server. -->
+<script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js,npm/focus-visible@5,npm/html-midi-player@1.5.0"></script>
+<style>body{font:16px -apple-system,system-ui,sans-serif;max-width:900px;margin:2em auto;padding:0 1em;color:#222}
+midi-player{width:100%}midi-visualizer{display:block;overflow:auto;background:#fafafa;margin:1em 0}.m{color:#666;font-size:14px}</style></head><body>
+<h1>🎹 Jamcorder clip</h1>
+<p id="msg" class="m">Loading…</p>
+<div id="clip" hidden>
+<midi-player sound-font visualizer="#v"></midi-player>
+<midi-visualizer type="piano-roll" id="v"></midi-visualizer>
+<p class="m"><a id="dl" download="jamcorder-clip.mid">download .mid</a></p>
+</div>
+<p class="m">Recorded with <a href="https://github.com/hmku/jamcorder">Jamcorder</a>.</p>
+<script>
+const MAX = 5e6;  // refuse links that unpack to something absurd
+async function unpack(text) {
+  const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+  const packed = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const reader = new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
+  const parts = [];
+  for (let size = 0;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    if ((size += value.length) > MAX) throw new Error("too big");
+    parts.push(value);
+  }
+  const midi = new Blob(parts, {type: "audio/midi"});
+  if (await midi.slice(0, 4).text() !== "MThd") throw new Error("not MIDI");
+  return midi;
+}
+async function show() {
+  const msg = document.getElementById("msg"), clip = document.getElementById("clip");
+  clip.hidden = true;
+  const m = location.hash.match(/^#1\.([\w-]+)$/);  // "1" is the link format version
+  if (!m) { msg.textContent = location.hash ? "This link looks cut off. Ask for it again." : "Open a clip link to listen."; return; }
+  if (!window.DecompressionStream) { msg.textContent = "Please update your browser to play this clip."; return; }
+  try {
+    const url = URL.createObjectURL(await unpack(m[1]));
+    document.querySelector("midi-player").src = url;
+    document.getElementById("v").src = url;
+    document.getElementById("dl").href = url;
+    msg.textContent = "Press play to listen.";
+    clip.hidden = false;
+  } catch (e) { msg.textContent = "This link looks cut off. Ask for it again."; }
+}
+addEventListener("hashchange", show);
+show();
+</script></body></html>
