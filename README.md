@@ -1,15 +1,12 @@
 # Jamcorder (DIY)
 
 Always-on recorder for a MIDI keyboard plugged into a Mac. Everything you play is saved as a `.mid`
-file in `~/Jamcorder/YYYY/MM/`, with nothing to press, and you browse it all in your browser.
+file in `~/jamcorder-recordings/YYYY/MM/`, with nothing to press, and you browse it all in your browser.
 
 ## Install (once)
 ```bash
-git clone <this repo> ~/jamcorder-src && cd ~/jamcorder-src && ./install.sh
+git clone <this repo> ~/jamcorder && cd ~/jamcorder && ./install.sh
 ```
-Don't clone into `~/jamcorder`: macOS ignores case by default, so that is the same folder as `~/Jamcorder`,
-where the recordings are kept.
-
 Then bookmark **http://localhost:8765**: playback with a piano roll, downloads, practice time today and
 this week, a 14-day chart and your streak. The recorder and the page both run in the background, start
 at login and restart if they crash. The recorder reconnects if you unplug the keyboard.
@@ -27,7 +24,7 @@ Options (re-run `./install.sh` with them):
 ## Troubleshooting
 ```bash
 ~/.jamcorder/venv/bin/python ~/.jamcorder/jamcorder.py devices   # MIDI inputs it can see
-tail ~/Jamcorder/com.jamcorder.recorder.log                     # a "saved ..." line after each recording
+tail ~/jamcorder-recordings/com.jamcorder.recorder.log          # a "saved ..." line after each recording
 ```
 Uninstall: `./install.sh uninstall` (recordings are kept).
 

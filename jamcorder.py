@@ -3,7 +3,7 @@
 
 Listens to your keyboard's MIDI input all the time. As soon as you play a note
 a session starts; after a stretch of silence (default 10 s) it is saved as a
-.mid file under ~/Jamcorder/YYYY/MM/. Nothing to press, nothing to remember.
+.mid file under ~/jamcorder-recordings/YYYY/MM/. Nothing to press, nothing to remember.
 
     python jamcorder.py record            # run the recorder (install.sh runs it at login)
     python jamcorder.py devices           # list MIDI inputs
@@ -28,7 +28,7 @@ from pathlib import Path
 
 import mido
 
-HOME = Path(os.environ.get("JAMCORDER_DIR", Path.home() / "Jamcorder"))
+HOME = Path(os.environ.get("JAMCORDER_DIR", Path.home() / "jamcorder-recordings"))
 INDEX = "sessions.jsonl"
 TICKS_PER_BEAT = 480
 TEMPO = 500_000  # µs per beat = 120 bpm -> 960 ticks per second

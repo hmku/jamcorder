@@ -2,7 +2,7 @@
 # Installs Jamcorder on macOS: a private Python venv + two LaunchAgents that start the
 # recorder and the library page at login, restarting them if they ever crash.
 #   ./install.sh            install / update
-#   ./install.sh uninstall  remove the LaunchAgents (recordings in ~/Jamcorder are kept)
+#   ./install.sh uninstall  remove the LaunchAgents (recordings in ~/jamcorder-recordings are kept)
 # Options (environment variables):
 #   RECORD_ARGS='--device "Roland" --idle 20'   extra arguments for `jamcorder.py record`
 #   LIBRARY_HOST=0.0.0.0                        make the page reachable from your phone on the same Wi-Fi
@@ -16,12 +16,12 @@ unload() { launchctl bootout "gui/$(id -u)" "$AGENTS/$1.plist" 2>/dev/null || tr
 
 if [[ "${1:-}" == "uninstall" ]]; then
   for l in "${LABELS[@]}"; do unload "$l"; rm -f "$AGENTS/$l.plist"; done
-  echo "Uninstalled. Recordings are still in ~/Jamcorder."
+  echo "Uninstalled. Recordings are still in ~/jamcorder-recordings."
   exit 0
 fi
 
 command -v python3 >/dev/null || { echo "python3 not found: run 'xcode-select --install' or 'brew install python'"; exit 1; }
-mkdir -p "$APP" "$HOME/Jamcorder" "$AGENTS"
+mkdir -p "$APP" "$HOME/jamcorder-recordings" "$AGENTS"
 cp "$HERE/jamcorder.py" "$APP/jamcorder.py"
 [[ -x "$APP/venv/bin/python" ]] || python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --upgrade pip mido python-rtmidi
@@ -42,8 +42,8 @@ agent() {
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ProcessType</key><string>Interactive</string>
-  <key>StandardOutPath</key><string>$HOME/Jamcorder/$label.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Jamcorder/$label.log</string>
+  <key>StandardOutPath</key><string>$HOME/jamcorder-recordings/$label.log</string>
+  <key>StandardErrorPath</key><string>$HOME/jamcorder-recordings/$label.log</string>
 </dict></plist>
 PLIST
   unload "$label"
