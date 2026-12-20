@@ -27,10 +27,12 @@ If there's a delay between key and sound, use **Play Through** to pick wired spe
 Recordings store the notes, not the plug-in's sound, so playback on the page uses its own piano.
 
 ## Sharing a clip
-Click **Share** next to a recording, pick the part you want and copy the link. Whoever opens it can listen in
-their browser, with nothing to install. The notes are packed into the link itself, so nothing is uploaded and
-anyone with the link can play it. Keep clips to a few minutes: some apps cut off very long links.
-The player is `docs/index.html`, served by GitHub Pages.
+Click **Share** next to a recording, pick the part you want, then **Get link**. Whoever opens it can listen in their
+browser, with nothing to install. Only that part is uploaded, to a secret gist on your GitHub account: it isn't listed
+publicly, but anyone with the link can play it. **Delete link** removes it.
+
+This needs [`gh`](https://cli.github.com), logged in (`gh auth login`). Without it you get a long link with the whole
+clip packed inside, which some apps cut off. The player is `docs/index.html`, served by GitHub Pages.
 
 ## How recordings are cut
 - Starts on the first note (pedal or clock messages alone don't start one).

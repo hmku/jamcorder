@@ -20,6 +20,7 @@ import io
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -35,7 +36,8 @@ import mido
 
 HOME = Path(os.environ.get("JAMCORDER_DIR", Path.home() / "jamcorder-recordings"))
 INDEX = "sessions.jsonl"
-PLAYER_URL = "https://hmku.github.io/jamcorder/"  # docs/index.html, plays the clip packed into the link
+SHARES = "shares.json"
+PLAYER_URL = "https://hmku.github.io/jamcorder/"  # docs/index.html, plays shared clips
 TICKS_PER_BEAT = 480
 TEMPO = 500_000  # µs per beat = 120 bpm -> 960 ticks per second
 TICKS_PER_SEC = TICKS_PER_BEAT * 1_000_000 / TEMPO
@@ -362,10 +364,67 @@ def cut(mid: mido.MidiFile, start: float, end: float) -> mido.MidiFile:
     return out
 
 
-def share_link(path: Path, start: float, end: float) -> str:
+def pack(path: Path, start: float, end: float) -> str:
+    """A clip as link-safe text. docs/index.html unpacks it; "1" is the format version."""
     buf = io.BytesIO()
     cut(mido.MidiFile(path), start, end).save(file=buf)
-    return PLAYER_URL + "#1." + base64.urlsafe_b64encode(zlib.compress(buf.getvalue(), 9)).decode().rstrip("=")
+    return "1." + base64.urlsafe_b64encode(zlib.compress(buf.getvalue(), 9)).decode().rstrip("=")
+
+
+def gist_api(method: str, path: str, body: dict | None = None) -> dict:
+    """Calls GitHub as the user logged in to `gh`. launchd has a bare PATH, so look where gh is usually installed."""
+    gh = shutil.which("gh", path=os.pathsep.join([os.environ.get("PATH", ""), "/opt/homebrew/bin", "/usr/local/bin"]))
+    if not gh:
+        raise OSError("the GitHub command line tool (gh) isn't installed")
+    out = subprocess.run([gh, "api", "-X", method, path, *(["--input", "-"] if body else [])], check=True, text=True,
+                         capture_output=True, timeout=30, input=json.dumps(body) if body else "").stdout
+    return json.loads(out) if out.strip() else {}
+
+
+class Shares:
+    """Shared clips, each in a secret (unlisted) gist, so links are short. Remembers them, to reuse and delete."""
+
+    def __init__(self, folder: Path):
+        self.folder, self.lock = folder, threading.Lock()
+
+    def load(self) -> dict[str, str]:  # "file|from|to" -> gist id
+        p = self.folder / SHARES
+        return json.loads(p.read_text()) if p.exists() else {}
+
+    def write(self, shares: dict[str, str]) -> None:
+        tmp = self.folder / (SHARES + ".tmp")
+        tmp.write_text(json.dumps(shares, indent=1) + "\n")
+        tmp.replace(self.folder / SHARES)
+
+    def create(self, name: str, start: float, end: float) -> dict:
+        key, clip = f"{name}|{start:g}|{end:g}", pack(self.folder / name, start, end)
+        with self.lock:
+            shares = self.load()
+            if key not in shares:
+                try:
+                    shares[key] = gist_api("POST", "gists", {
+                        "description": "Jamcorder clip", "public": False,
+                        "files": {"jamcorder-clip.txt": {"content": clip}}})["id"]
+                except (subprocess.SubprocessError, OSError, ValueError, KeyError) as e:
+                    why = (getattr(e, "stderr", None) or str(e)).strip()
+                    return {"link": PLAYER_URL + "#" + clip,  # still works: the whole clip is in the link
+                            "note": f"This is a long link, because a short one couldn't be made: {why}"}
+                self.write(shares)
+            gist = shares[key]
+        return {"link": PLAYER_URL + "#g." + base64.urlsafe_b64encode(bytes.fromhex(gist)).decode().rstrip("="),
+                "id": gist}
+
+    def delete(self, gist: str) -> None:
+        with self.lock:
+            shares = self.load()
+            if gist not in shares.values():
+                raise KeyError(gist)
+            try:
+                gist_api("DELETE", f"gists/{gist}")
+            except subprocess.CalledProcessError as e:
+                if "404" not in (e.stderr or ""):  # 404: already deleted on GitHub
+                    raise
+            self.write({k: v for k, v in shares.items() if v != gist})
 
 
 # ---------------------------------------------------------------- web UI
@@ -423,22 +482,39 @@ async function update() {{
 }}
 setInterval(update, 3000);
 document.addEventListener('visibilitychange', () => {{ if (!document.hidden) update(); }});
-// Share panel: from/to in seconds -> link with the clip inside it -> copy
-async function share(b) {{
-  const s = b.closest('.s'), p = s.querySelector('.share');
-  if (b.dataset.toggle && !p.hidden) {{ p.hidden = true; return; }}
-  p.hidden = false;
-  const [from, to] = p.querySelectorAll('input[type=number]'), u = p.querySelector('.u'), n = p.querySelector('.n');
-  u.value = ''; n.textContent = 'Making link…';
-  const run = p.run = {{}};
+// Share panel: pick from/to, then Get link uploads just that part and shows a link to it
+function share(b) {{
+  const p = b.closest('.s').querySelector('.share');
+  p.hidden = !p.hidden;
+}}
+function showLink(p, link, id, note) {{
+  p.querySelector('.u').value = link;
+  p.querySelector('.got').hidden = !link;
+  p.querySelector('.del').hidden = !id;
+  p.querySelector('.del').dataset.id = id || '';
+  p.querySelector('.n').textContent = note || '';
+}}
+function callShare(method, body) {{
+  return fetch('/share', {{method, headers: {{'X-Jamcorder': '1'}}, body: JSON.stringify(body)}});
+}}
+async function getLink(b) {{
+  const s = b.closest('.s'), p = s.querySelector('.share'), [from, to] = p.querySelectorAll('input[type=number]');
+  showLink(p, '', '', 'Making link…');
+  from.disabled = to.disabled = b.disabled = true;
   try {{
-    const q = new URLSearchParams({{file: s.dataset.f, from: from.value, to: to.value}});
-    const r = await fetch('/share?' + q), text = await r.text();
-    if (p.run !== run) return;  // a newer edit replaced this one
-    if (!r.ok) throw new Error(text);
-    u.value = text;
-    n.textContent = text.length > 8000 ? 'This link is long (' + text.length.toLocaleString() + ' characters), and some apps may cut it off. Try a shorter part.' : '';
-  }} catch (e) {{ if (p.run === run) n.textContent = e.message; }}
+    const r = await callShare('POST', {{file: s.dataset.f, from: +from.value, to: +to.value}});
+    if (!r.ok) throw new Error(await r.text());
+    const d = await r.json();
+    showLink(p, d.link, d.id, d.note);
+  }} catch (e) {{ showLink(p, '', '', e.message); }}
+  from.disabled = to.disabled = b.disabled = false;
+}}
+async function deleteLink(b) {{
+  const p = b.closest('.share');
+  if (!confirm('Delete this link? Anyone who has it will no longer be able to play the clip.')) return;
+  const r = await callShare('DELETE', {{id: b.dataset.id}});
+  if (r.ok) showLink(p, '', '', 'Link deleted. It can take a few minutes to stop working everywhere.');
+  else p.querySelector('.n').textContent = await r.text();
 }}
 async function copyLink(b) {{
   const u = b.closest('.share').querySelector('.u');
@@ -469,11 +545,12 @@ def render() -> str:
             f'<div class="s" data-k="{html.escape(r["start"])}" data-f="{html.escape(r["file"])}"><b>{r["start"][11:16]}</b> '
             f'<span class="m">{fmt(r["duration_s"])} · {r["notes"]} notes · '
             f'<a href="{src}" download>download .mid</a></span> '
-            f'<button data-toggle="1" onclick="share(this)">Share</button>'
-            f'<div class="share m" hidden>from <input type="number" min="0" step="any" value="0" onchange="share(this)"> '
-            f'to <input type="number" min="0" step="any" value="{r["duration_s"]}" onchange="share(this)"> seconds '
-            f'<input class="u" readonly aria-label="link"><button onclick="copyLink(this)">Copy link</button> '
-            f'<span class="n"></span></div>'
+            f'<button onclick="share(this)">Share</button>'
+            f'<div class="share m" hidden>from <input type="number" min="0" step="any" value="0" oninput="showLink(this.parentNode)"> '
+            f'to <input type="number" min="0" step="any" value="{r["duration_s"]}" oninput="showLink(this.parentNode)"> seconds '
+            f'<button onclick="getLink(this)">Get link</button>'
+            f'<div class="got" hidden><input class="u" readonly aria-label="link"><button onclick="copyLink(this)">Copy link</button> '
+            f'<button class="del" onclick="deleteLink(this)">Delete link</button></div> <span class="n"></span></div>'
             f'<midi-player src="{src}" sound-font visualizer="#v{i}"></midi-player>'
             f'<midi-visualizer type="piano-roll" id="v{i}" src="{src}"></midi-visualizer></div>')
     total = sum(r["duration_s"] for r in rows)
@@ -490,6 +567,9 @@ def render() -> str:
     return PAGE.format(version=seen, summary=summary, stats=stats, body="\n".join(body))
 
 
+SHARED = Shares(HOME)
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kw):
         super().__init__(*args, directory=str(HOME), **kw)
@@ -499,28 +579,39 @@ class Handler(SimpleHTTPRequestHandler):
             self.send(200, render(), "text/html")
         elif self.path == "/version":
             self.send(200, version())
-        elif self.path.startswith("/share?"):
-            self.share()
         elif self.path.startswith("/files/") and self.path.endswith(".mid"):
             self.path = self.path[len("/files"):]
             super().do_GET()
         else:
             self.send_error(404)
 
-    def share(self) -> None:
-        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+    def do_POST(self) -> None:
+        self.change_share()
+
+    def do_DELETE(self) -> None:
+        self.change_share()
+
+    def change_share(self) -> None:
+        # Only our own page may share or delete: other sites can't send this header, or use another name for this Mac.
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        local = self.server.server_address[0] != "127.0.0.1" or host in ("localhost", "127.0.0.1")
+        if self.path != "/share" or not local or self.headers.get("X-Jamcorder") != "1":
+            return self.send(403, "Not allowed.")
         try:
-            name, start, end = q["file"][0], float(q["from"][0]), float(q["to"][0])
+            q = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10_000)))
+            if self.command == "DELETE":
+                SHARED.delete(str(q["id"]))
+                return self.send(200, "Deleted.")
+            name, start, end = str(q["file"]), float(q["from"]), float(q["to"])
             if not 0 <= start < end < float("inf"):
-                raise ValueError
-        except (KeyError, ValueError):
-            status, text = 400, "Pick a start time before the end time."
-        else:
-            if name in {r["file"] for r in load_index()} and (HOME / name).is_file():
-                status, text = 200, share_link(HOME / name, start, end)
-            else:
-                status, text = 404, "That recording is missing."
-        self.send(status, text)
+                return self.send(400, "Pick a start time before the end time.")
+            if name not in {r["file"] for r in load_index()} or not (HOME / name).is_file():
+                return self.send(404, "That recording is missing.")
+            self.send(200, json.dumps(SHARED.create(name, start, end)), "application/json")
+        except (KeyError, TypeError, ValueError):
+            self.send(400, "That didn't work. Refresh the page and try again.")
+        except (subprocess.SubprocessError, OSError) as e:
+            self.send(502, f"GitHub didn't respond as expected: {(getattr(e, 'stderr', None) or str(e)).strip()}")
 
     def send(self, status: int, text: str, kind: str = "text/plain") -> None:
         data = text.encode()

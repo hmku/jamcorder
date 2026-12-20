@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta property="og:title" content="A piano clip from Jamcorder">
 <meta property="og:description" content="Open to listen.">
-<!-- The whole clip is in the link after the "#", which browsers never send to the server. -->
+<!-- After the "#" is either the whole clip ("1.") or the id of a secret gist that holds it ("g."). -->
 <script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js,npm/focus-visible@5"></script>
 <script>
 // The player ignores the sustain pedal: hold each note until the pedal comes up. Must run before html-midi-player loads.
@@ -41,8 +41,23 @@ async function unpack(text) {
 async function show() {
   const msg = document.getElementById("msg"), clip = document.getElementById("clip");
   clip.hidden = true;
-  const m = location.hash.match(/^#1\.([\w-]+)$/);  // "1" is the link format version
-  if (!m) { msg.textContent = location.hash ? "This link looks cut off. Ask for it again." : "Open a clip link to listen."; return; }
+  let text = location.hash.slice(1);
+  if (!text) { msg.textContent = "Open a clip link to listen."; return; }
+  const gist = text.match(/^g\.([\w-]+)$/);
+  if (gist) {
+    msg.textContent = "Loading…";
+    try {
+      const id = [...atob(gist[1].replace(/-/g, "+").replace(/_/g, "/"))]
+        .map(c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+      const r = await fetch("https://api.github.com/gists/" + id);
+      if (r.status === 404) { msg.textContent = "This clip was deleted, or the link is cut off."; return; }
+      if (!r.ok) throw new Error(r.status);
+      const file = Object.values((await r.json()).files)[0];
+      text = file.truncated ? await (await fetch(file.raw_url)).text() : file.content;
+    } catch (e) { msg.textContent = "Couldn't load this clip. Check your connection and try again in a while."; return; }
+  }
+  const m = text.trim().match(/^1\.([\w-]+)$/);  // "1" is the clip format version
+  if (!m) { msg.textContent = "This link looks cut off. Ask for it again."; return; }
   if (!window.DecompressionStream) { msg.textContent = "Please update your browser to play this clip."; return; }
   try {
     const url = URL.createObjectURL(await unpack(m[1]));

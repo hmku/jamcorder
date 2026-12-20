@@ -10,7 +10,7 @@ from pathlib import Path
 
 import mido
 
-from jamcorder import PLAYER_URL, TICKS_PER_SEC, Backup, Recorder, share_link
+from jamcorder import PLAYER_URL, TICKS_PER_SEC, Backup, Recorder, Shares, pack
 
 
 def on(n, v=80):
@@ -102,7 +102,7 @@ def test_backup_retries_then_pushes_each_recording():
     assert not b.is_alive()
 
 
-def test_share_link_holds_just_the_chosen_part():
+def test_clip_holds_just_the_chosen_part():
     r = Recorder(Path(tempfile.mkdtemp()), idle=10, min_notes=3)
     r.feed(0, on(60)); r.feed(0.5, ped(127)); r.feed(1.5, off(60))
     r.feed(2, on(62)); r.feed(2.5, off(62))
@@ -110,12 +110,12 @@ def test_share_link_holds_just_the_chosen_part():
     r.feed(6, on(65)); r.feed(6.5, off(65)); r.feed(7, ped(0))
     path = r.tick(20)
 
-    def unpack(link):
-        head, data = link.split("#1.")
-        assert head == PLAYER_URL
+    def unpack(text):
+        version, data = text.split(".")
+        assert version == "1"
         return mido.MidiFile(file=io.BytesIO(zlib.decompress(base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)))))
 
-    clip, t, got = unpack(share_link(path, 1, 4)), 0.0, []
+    clip, t, got = unpack(pack(path, 1, 4)), 0.0, []
     for m in clip:
         t += m.time
         if not m.is_meta:
@@ -123,13 +123,39 @@ def test_share_link_holds_just_the_chosen_part():
     assert got == [(0, "control_change", 127), (1, "note_on", 62), (1.5, "note_off", 62),
                    (2, "note_on", 64), (3, "note_off", 64)]
     assert not any(m.type == "track_name" for m in clip)   # no date in shared clips
-    whole = [m.note for m in unpack(share_link(path, 0, 99)) if m.type == "note_on"]
+    whole = [m.note for m in unpack(pack(path, 0, 99)) if m.type == "note_on"]
     assert whole == [60, 62, 64, 65]
 
 
-def test_share_link_keeps_a_note_struck_again_before_its_release():
+def test_clip_keeps_a_note_struck_again_before_its_release():
     r = Recorder(Path(tempfile.mkdtemp()), idle=10, min_notes=2)
     r.feed(0, on(57)); r.feed(1, on(57)); r.feed(1.5, off(57)); r.feed(2, off(57))
-    data = share_link(r.tick(20), 0, 99).split("#1.")[1]
+    data = pack(r.tick(20), 0, 99).split(".")[1]
     clip = mido.MidiFile(file=io.BytesIO(zlib.decompress(base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)))))
     assert [m.type for m in clip if not m.is_meta] == ["note_on", "note_on", "note_off", "note_off"]
+
+
+def test_shares_are_reused_deleted_and_fall_back_to_a_long_link(monkeypatch):
+    d = Path(tempfile.mkdtemp())
+    r = Recorder(d, idle=10, min_notes=1)
+    r.feed(0, on(60)); r.feed(1, off(60))
+    name, calls = str(r.tick(20).relative_to(d)), []
+
+    def github(method, path, body=None):
+        calls.append((method, path))
+        if body:
+            assert body["public"] is False
+        return {"id": "ab" * 16}
+    monkeypatch.setattr("jamcorder.gist_api", github)
+    s = Shares(d)
+    got = s.create(name, 0, 2)
+    assert got["link"] == PLAYER_URL + "#g." + base64.urlsafe_b64encode(b"\xab" * 16).decode().rstrip("=")
+    assert Shares(d).create(name, 0, 2) == got and len(calls) == 1      # same clip: same link, even after a restart
+    s.delete(got["id"])
+    assert calls[-1] == ("DELETE", "gists/" + "ab" * 16) and s.load() == {}
+
+    def offline(*_):
+        raise OSError("offline")
+    monkeypatch.setattr("jamcorder.gist_api", offline)
+    got = s.create(name, 0, 2)
+    assert got["link"].startswith(PLAYER_URL + "#1.") and "offline" in got["note"] and s.load() == {}
