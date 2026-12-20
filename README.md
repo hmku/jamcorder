@@ -31,9 +31,9 @@ If your keyboard makes its own sound, leave it on **None (just record)**. Record
 sound, so playback uses its own piano.
 
 ## Sharing a clip
-Click **Share** next to a recording, pick the part you want, then **Get link**. Whoever opens it can listen in their
-browser, with nothing to install. Only that part is uploaded, to a secret gist on your GitHub account: it isn't listed
-publicly, but anyone with the link can play it. **Delete link** removes it.
+Click **Share** next to a recording, drag the red ends to pick a part, and click **Copy link**. Whoever opens it can
+listen in their browser, with nothing to install. Only that part is uploaded, to a secret gist on your GitHub account:
+it isn't listed publicly, but anyone with the link can play it. **Delete link** removes it.
 
 This needs [`gh`](https://cli.github.com), logged in (`gh auth login`). Without it you get a long link with the whole
 clip packed inside, which some apps cut off. The player is `docs/index.html`, served by GitHub Pages.
@@ -53,6 +53,14 @@ git add -A && git commit -m "First recordings"
 gh repo create jamcorder-recordings --private --source . --push
 ```
 To restore on a new Mac, clone that repo to `~/jamcorder-recordings` before installing.
+
+## Listening on your phone, from anywhere (optional, makes your recordings public)
+Set up the backup above, then make that repo public:
+```bash
+gh repo edit jamcorder-recordings --visibility public --accept-visibility-change-consequences
+```
+All your recordings now play at `https://hmku.github.io/jamcorder/library?YOUR-GITHUB-NAME`, even with your Mac off, for
+anyone who has that address or finds the repo. **Copy phone link** in Jamcorder copies it.
 
 ## Troubleshooting
 ```bash

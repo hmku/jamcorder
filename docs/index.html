@@ -1,32 +1,34 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>A clip from Jamcorder</title>
+<html lang="en"><head><meta charset="utf-8"><title>A piano clip from Jamcorder</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta property="og:title" content="A piano clip from Jamcorder">
 <meta property="og:description" content="Open to listen.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>">
+<link rel="stylesheet" href="style.css">
+<style>
+body { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; }
+main { width: 100%; align-self: center; padding-bottom: 28px; }
+.clip canvas { height: 220px; }
+footer { text-align: center; padding: 20px; font-size: 13px; }
+</style>
 <!-- After the "#" is either the whole clip ("1.") or the id of a secret gist that holds it ("g."). -->
-<script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js,npm/focus-visible@5"></script>
-<script>
-// The player ignores the sustain pedal: hold each note until the pedal comes up. Must run before html-midi-player loads.
-const core0 = window.core;
-window.core = {...core0, urlToNoteSequence: async url => core0.sequences.applySustainControlChanges(await core0.urlToNoteSequence(url))};
-</script>
-<script src="https://cdn.jsdelivr.net/npm/html-midi-player@1.5.0"></script>
-<style>body{font:16px -apple-system,system-ui,sans-serif;max-width:900px;margin:2em auto;padding:0 1em;color:#222}
-midi-player{width:100%}midi-visualizer{display:block;overflow:auto;background:#fafafa;margin:1em 0}.m{color:#666;font-size:14px}</style></head><body>
-<h1>🎹 Jamcorder clip</h1>
-<p id="msg" class="m">Loading…</p>
-<div id="clip" hidden>
-<midi-player sound-font visualizer="#v"></midi-player>
-<midi-visualizer type="piano-roll" id="v"></midi-visualizer>
-<p class="m"><a id="dl" download="jamcorder-clip.mid">download .mid</a></p>
-</div>
-<p class="m">Recorded with <a href="https://github.com/hmku/jamcorder">Jamcorder</a>.</p>
+</head><body>
+<main>
+<p id="msg" class="soft">Loading…</p>
+<section class="clip" hidden>
+  <div class="row"><span class="slot"></span><span class="title">Piano clip</span><span class="about"></span>
+    <span class="time"></span><a class="button" id="dl" download="jamcorder-clip.mid">Download</a></div>
+  <canvas></canvas>
+</section>
+</main>
+<footer class="soft">Recorded with <a href="https://github.com/hmku/jamcorder">Jamcorder</a></footer>
+<script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js,npm/focus-visible@5,npm/html-midi-player@1.5.0"></script>
+<script src="clip.js"></script>
 <script>
 const MAX = 5e6;  // refuse links that unpack to something absurd
+const bytes = text => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 async function unpack(text) {
-  const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
-  const packed = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  const reader = new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
+  const reader = new Blob([bytes(text)]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
   const parts = [];
   for (let size = 0;;) {
     const {done, value} = await reader.read();
@@ -39,35 +41,37 @@ async function unpack(text) {
   return midi;
 }
 async function show() {
-  const msg = document.getElementById("msg"), clip = document.getElementById("clip");
-  clip.hidden = true;
+  const msg = document.getElementById("msg"), el = document.querySelector(".clip");
+  const say = text => { msg.textContent = text; msg.hidden = !text; };
+  el.hidden = true;
   let text = location.hash.slice(1);
-  if (!text) { msg.textContent = "Open a clip link to listen."; return; }
+  if (!text) return say("Open a clip link to listen.");
   const gist = text.match(/^g\.([\w-]+)$/);
   if (gist) {
-    msg.textContent = "Loading…";
+    say("Loading…");
     try {
-      const id = [...atob(gist[1].replace(/-/g, "+").replace(/_/g, "/"))]
-        .map(c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+      const id = [...bytes(gist[1])].map(b => b.toString(16).padStart(2, "0")).join("");
       const r = await fetch("https://api.github.com/gists/" + id);
-      if (r.status === 404) { msg.textContent = "This clip was deleted, or the link is cut off."; return; }
+      if (r.status === 404) return say("This clip was deleted, or the link is cut off.");
       if (!r.ok) throw new Error(r.status);
       const file = Object.values((await r.json()).files)[0];
       text = file.truncated ? await (await fetch(file.raw_url)).text() : file.content;
-    } catch (e) { msg.textContent = "Couldn't load this clip. Check your connection and try again in a while."; return; }
+    } catch (e) { return say("Couldn't load this clip. Check your connection and try again in a while."); }
   }
   const m = text.trim().match(/^1\.([\w-]+)$/);  // "1" is the clip format version
-  if (!m) { msg.textContent = "This link looks cut off. Ask for it again."; return; }
-  if (!window.DecompressionStream) { msg.textContent = "Please update your browser to play this clip."; return; }
+  if (!m) return say("This link looks cut off. Ask for it again.");
+  if (!window.DecompressionStream) return say("Please update your browser to play this clip.");
   try {
     const url = URL.createObjectURL(await unpack(m[1]));
-    document.querySelector("midi-player").src = url;
-    document.getElementById("v").src = url;
     document.getElementById("dl").href = url;
-    msg.textContent = "Press play to listen.";
-    clip.hidden = false;
-  } catch (e) { msg.textContent = "This link looks cut off. Ask for it again."; }
+    el.querySelector(".slot").innerHTML = Clip.html;
+    el.hidden = false;
+    const clip = new Clip(el, url);
+    await clip.load();
+    el.querySelector(".about").textContent = Clip.clock(clip.length);
+    say("");
+  } catch (e) { el.hidden = true; say("This link looks cut off. Ask for it again."); }
 }
-addEventListener("hashchange", show);
+addEventListener("hashchange", () => location.reload());
 show();
 </script></body></html>

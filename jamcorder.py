@@ -16,11 +16,12 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
-import html
+import functools
 import io
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import subprocess
@@ -263,6 +264,7 @@ def cmd_record(a: argparse.Namespace) -> None:
             pass
         if rec.tick(time.monotonic()) and backup:
             backup.request()
+        LIVE["recording"] = rec.session is not None
     rec.close()
     for p in ports.values():
         p.close()
@@ -430,101 +432,11 @@ class Shares:
 
 # ---------------------------------------------------------------- web UI
 
-PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Jamcorder</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js,npm/focus-visible@5"></script>
-<script>
-// The player ignores the sustain pedal: hold each note until the pedal comes up. Must run before html-midi-player loads.
-const core0 = window.core;
-window.core = {{...core0, urlToNoteSequence: async url => core0.sequences.applySustainControlChanges(await core0.urlToNoteSequence(url))}};
-</script>
-<script src="https://cdn.jsdelivr.net/npm/html-midi-player@1.5.0"></script>
-<style>body{{font:15px -apple-system,system-ui,sans-serif;max-width:900px;margin:2em auto;padding:0 1em;color:#222}}
-h2{{margin-top:2em;border-bottom:1px solid #ddd}}.s{{margin:1em 0}}.m{{color:#666;font-size:13px}}
-midi-player{{width:100%}}midi-visualizer{{max-height:160px;overflow:auto;background:#fafafa}}
-input{{width:100%;box-sizing:border-box;padding:.5em;font-size:15px}}.k{{display:flex;gap:2em;margin:1em 0}}.k div b{{display:block;font-size:24px}}.c{{display:flex;align-items:flex-end;gap:4px;height:110px;margin:1em 0 .3em}}.c div{{flex:1;background:#4a7bd0;border-radius:3px 3px 0 0;min-height:2px}}.cl{{display:flex;gap:4px;font-size:11px;color:#888}}.cl span{{flex:1;text-align:center}}.share input{{width:5em}}.share .u{{width:100%;margin:.5em 0}}</style></head><body>
-<h1>🎹 Jamcorder</h1><div id="top"><p class="m">{summary}</p>{stats}</div>
-<input id="filter" placeholder="filter by date, e.g. 2026-12" oninput="applyFilter()">
-<div id="list">{body}</div>
-<script>
-function applyFilter() {{
-  const v = document.getElementById('filter').value;
-  for (const e of document.querySelectorAll('.s')) e.style.display = e.dataset.k.includes(v) ? '' : 'none';
-}}
-// Live updates: when the library changes, add what's new and leave the rest alone, so playback isn't interrupted.
-let version = '{version}', busy = false;
-const key = e => e.dataset.f || e.textContent;
-async function update() {{
-  if (busy) return;
-  busy = true;
-  try {{
-    const r = await fetch('/version'), v = await r.text();
-    if (!r.ok || v === version) return;
-    const page = await fetch('/');
-    if (!page.ok) return;
-    const doc = new DOMParser().parseFromString(await page.text(), 'text/html');
-    document.getElementById('top').innerHTML = doc.getElementById('top').innerHTML;
-    const list = document.getElementById('list'), fresh = [...doc.getElementById('list').children];
-    const keys = new Set(fresh.map(key));
-    for (const e of [...list.children]) if (!keys.has(key(e))) e.remove();
-    let at = list.firstElementChild;
-    for (const e of fresh) {{
-      if (at && key(at) === key(e)) at = at.nextElementSibling;
-      else {{
-        const n = list.insertBefore(document.importNode(e, true), at), player = n.querySelector('midi-player');
-        // The player looked for its piano roll before it was on the page: set it again to link them.
-        if (player) player.setAttribute('visualizer', player.getAttribute('visualizer'));
-      }}
-    }}
-    applyFilter();
-    version = v;
-  }} catch (e) {{  // Jamcorder is restarting: try again next time
-  }} finally {{ busy = false; }}
-}}
-setInterval(update, 3000);
-document.addEventListener('visibilitychange', () => {{ if (!document.hidden) update(); }});
-// Share panel: pick from/to, then Get link uploads just that part and shows a link to it
-function share(b) {{
-  const p = b.closest('.s').querySelector('.share');
-  p.hidden = !p.hidden;
-}}
-function showLink(p, link, id, note) {{
-  p.querySelector('.u').value = link;
-  p.querySelector('.got').hidden = !link;
-  p.querySelector('.del').hidden = !id;
-  p.querySelector('.del').dataset.id = id || '';
-  p.querySelector('.n').textContent = note || '';
-}}
-function callShare(method, body) {{
-  return fetch('/share', {{method, headers: {{'X-Jamcorder': '1'}}, body: JSON.stringify(body)}});
-}}
-async function getLink(b) {{
-  const s = b.closest('.s'), p = s.querySelector('.share'), [from, to] = p.querySelectorAll('input[type=number]');
-  showLink(p, '', '', 'Making link…');
-  from.disabled = to.disabled = b.disabled = true;
-  try {{
-    const r = await callShare('POST', {{file: s.dataset.f, from: +from.value, to: +to.value}});
-    if (!r.ok) throw new Error(await r.text());
-    const d = await r.json();
-    showLink(p, d.link, d.id, d.note);
-  }} catch (e) {{ showLink(p, '', '', e.message); }}
-  from.disabled = to.disabled = b.disabled = false;
-}}
-async function deleteLink(b) {{
-  const p = b.closest('.share');
-  if (!confirm('Delete this link? Anyone who has it will no longer be able to play the clip.')) return;
-  const r = await callShare('DELETE', {{id: b.dataset.id}});
-  if (r.ok) showLink(p, '', '', 'Link deleted. It can take a few minutes to stop working everywhere.');
-  else p.querySelector('.n').textContent = await r.text();
-}}
-async function copyLink(b) {{
-  const u = b.closest('.share').querySelector('.u');
-  if (!u.value) return;
-  u.select();
-  try {{ await navigator.clipboard.writeText(u.value); }} catch (e) {{ document.execCommand('copy'); }}
-  b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy link', 1500);
-}}
-</script></body></html>"""
+CODE = Path(__file__).resolve().parent
+PAGES = {"/": ("docs/library.html", "text/html"), "/library.js": ("docs/library.js", "text/javascript"),
+         "/clip.js": ("docs/clip.js", "text/javascript"), "/style.css": ("docs/style.css", "text/css")}
+SHARED = Shares(HOME)
+LIVE = {"recording": False}
 
 
 def version() -> str:
@@ -533,58 +445,52 @@ def version() -> str:
     return f"{p.stat().st_mtime_ns if p.exists() else 0}-{dt.date.today()}"
 
 
-def render() -> str:
+def recordings() -> dict:
     seen = version()  # read before the index, so a recording saved meanwhile is picked up by the next check
     rows = sorted(load_index(), key=lambda r: r["start"], reverse=True)
-    body, day = [], None
-    for i, r in zip(range(len(rows), 0, -1), rows):  # oldest is 1, so ids stay put as recordings are added
-        if r["start"][:10] != day:
-            day = r["start"][:10]
-            body.append(f"<h2>{dt.date.fromisoformat(day):%A %d %B %Y}</h2>")
-        src = "/files/" + urllib.parse.quote(r["file"])
-        body.append(
-            f'<div class="s" data-k="{html.escape(r["start"])}" data-f="{html.escape(r["file"])}"><b>{r["start"][11:16]}</b> '
-            f'<span class="m">{fmt(r["duration_s"])} · {r["notes"]} notes · '
-            f'<a href="{src}" download>download .mid</a></span> '
-            f'<button onclick="share(this)">Share</button>'
-            f'<div class="share m" hidden>from <input type="number" min="0" step="any" value="0" oninput="showLink(this.parentNode)"> '
-            f'to <input type="number" min="0" step="any" value="{r["duration_s"]}" oninput="showLink(this.parentNode)"> seconds '
-            f'<button onclick="getLink(this)">Get link</button>'
-            f'<div class="got" hidden><input class="u" readonly aria-label="link"><button onclick="copyLink(this)">Copy link</button> '
-            f'<button class="del" onclick="deleteLink(this)">Delete link</button></div> <span class="n"></span></div>'
-            f'<midi-player src="{src}" sound-font visualizer="#v{i}"></midi-player>'
-            f'<midi-visualizer type="piano-roll" id="v{i}" src="{src}"></midi-visualizer></div>')
-    total = sum(r["duration_s"] for r in rows)
-    summary = f"{len(rows)} recordings · {fmt(total)} played in total" if rows else "No recordings yet — go play!"
-    days, streak = summarize(rows, 14)
-    week = sum(sec for _, sec, _, _ in days[-7:])
-    top = max([sec for _, sec, _, _ in days] + [60])
-    bars = "".join(f'<div title="{d:%a %d %b}: {fmt(sec)}" style="height:{100 * sec / top:.0f}%"></div>'
-                   for d, sec, _, _ in days)
-    labels = "".join(f"<span>{d:%a}</span>" for d, *_ in days)
-    stats = (f'<div class="k"><div><b>{fmt(days[-1][1])}</b>today</div><div><b>{fmt(week)}</b>last 7 days</div>'
-             f'<div><b>{streak}</b>day streak</div></div>'
-             f'<div class="c">{bars}</div><div class="cl">{labels}</div>')
-    return PAGE.format(version=seen, summary=summary, stats=stats, body="\n".join(body))
+    return {"version": seen, "rows": rows, "web": web_page()}
 
 
-SHARED = Shares(HOME)
+@functools.lru_cache(maxsize=None)
+def web_page() -> str | None:
+    """Where these recordings play from anywhere, if they're backed up to GitHub (and that repo is public)."""
+    try:
+        origin = subprocess.run(["git", "-C", str(HOME), "config", "--get", "remote.origin.url"], timeout=10,
+                                capture_output=True, text=True).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return None
+    m = re.search(r"github\.com[:/]([\w-]+)/jamcorder-recordings(\.git)?$", origin)
+    return f"{PLAYER_URL}library?{m[1]}" if m else None
 
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kw):
         super().__init__(*args, directory=str(HOME), **kw)
 
+    def allowed(self) -> bool:
+        """Only this Mac, by its own name so other websites can't reach in, unless --host opened it up to the Wi-Fi."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        return self.server.server_address[0] != "127.0.0.1" or host in ("localhost", "127.0.0.1")
+
     def do_GET(self) -> None:
-        if self.path in ("/", "/index.html"):
-            self.send(200, render(), "text/html")
-        elif self.path == "/version":
-            self.send(200, version())
-        elif self.path.startswith("/files/") and self.path.endswith(".mid"):
-            self.path = self.path[len("/files"):]
+        path = urllib.parse.urlsplit(self.path).path
+        if not self.allowed():
+            self.send(403, "Not allowed.")
+        elif path in PAGES:
+            name, kind = PAGES[path]
+            self.send(200, (CODE / name).read_text(encoding="utf-8"), kind)
+        elif path == "/status":
+            self.send(200, json.dumps({"version": version(), **LIVE}), "application/json")
+        elif path == "/recordings":
+            self.send(200, json.dumps(recordings()), "application/json")
+        elif path.startswith("/files/") and path.endswith(".mid"):
+            self.path = path[len("/files"):]
             super().do_GET()
         else:
             self.send_error(404)
+
+    def do_HEAD(self) -> None:
+        self.send_error(405)
 
     def do_POST(self) -> None:
         self.change_share()
@@ -593,10 +499,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.change_share()
 
     def change_share(self) -> None:
-        # Only our own page may share or delete: other sites can't send this header, or use another name for this Mac.
-        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-        local = self.server.server_address[0] != "127.0.0.1" or host in ("localhost", "127.0.0.1")
-        if self.path != "/share" or not local or self.headers.get("X-Jamcorder") != "1":
+        # Other websites can't send this header, so they can't share or delete on your behalf.
+        if self.path != "/share" or not self.allowed() or self.headers.get("X-Jamcorder") != "1":
             return self.send(403, "Not allowed.")
         try:
             q = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10_000)))
@@ -663,7 +567,7 @@ def main() -> None:
         x.add_argument("--min-notes", type=int, default=3, help="discard sessions with fewer notes")
     for x in (both, w):
         x.add_argument("--port", type=int, default=8765)
-        x.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to open it from your phone on the same Wi-Fi")
+        x.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to let other devices on this Wi-Fi open it")
     sub.add_parser("devices", help="list MIDI inputs")
     s = sub.add_parser("stats", help="practice time per day")
     s.add_argument("--days", type=int, default=14)

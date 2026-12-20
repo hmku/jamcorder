@@ -50,6 +50,8 @@ if [[ -d "$BUILD/Jamcorder.app" ]]; then
   mv "$BUILD/Jamcorder.app" "$APP"
 fi
 cp "$HERE/jamcorder.py" "$FILES/jamcorder.py"
+rm -rf "$FILES/docs"
+cp -R "$HERE/docs" "$FILES/docs"
 eval "options=(${RECORD_ARGS:-})"  # keeps quoted values like --device "Digital Piano" together
 options+=(--host "${LIBRARY_HOST:-127.0.0.1}")
 printf '%s\n' "${options[@]}" > "$FILES/options"

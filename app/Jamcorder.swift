@@ -270,7 +270,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let instrumentMenu = NSPopUpButton(), outputMenu = NSPopUpButton()
     let soundButton = NSButton(title: "Choose Sound…", target: nil, action: nil)
-    let status = NSTextField(labelWithString: "")
     var keyboard: Keyboard?
     var main: NSWindow?
     var web: WKWebView?
@@ -430,43 +429,35 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         for (popup, action) in [(instrumentMenu, #selector(pickInstrument)), (outputMenu, #selector(pickOutput))] {
             popup.target = self
             popup.action = action
-            popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            popup.widthAnchor.constraint(lessThanOrEqualToConstant: 190).isActive = true
         }
+        instrumentMenu.toolTip = "The plug-in you hear when you play"
+        outputMenu.toolTip = "Where its sound plays"
+        soundButton.bezelStyle = .texturedRounded
         soundButton.target = self
         soundButton.action = #selector(showPlugin)
-        status.textColor = .secondaryLabelColor
-        status.lineBreakMode = .byTruncatingTail
-        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let bar = NSStackView(views: [NSTextField(labelWithString: "Piano sound:"), instrumentMenu, soundButton,
-                                      NSTextField(labelWithString: "Play through:"), outputMenu, status])
-        bar.spacing = 8
-        bar.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
-        bar.setCustomSpacing(20, after: soundButton)
-        bar.setCustomSpacing(20, after: outputMenu)
 
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.userContentController.add(self, name: "copy")
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
         web.load(URLRequest(url: Self.page))
         self.web = web
 
-        let content = NSView()
-        for v in [bar, web] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(v)
-            v.leadingAnchor.constraint(equalTo: content.leadingAnchor).isActive = true
-            v.trailingAnchor.constraint(equalTo: content.trailingAnchor).isActive = true
-        }
-        NSLayoutConstraint.activate([bar.topAnchor.constraint(equalTo: content.topAnchor),
-                                     web.topAnchor.constraint(equalTo: bar.bottomAnchor),
-                                     web.bottomAnchor.constraint(equalTo: content.bottomAnchor)])
+        web.underPageBackgroundColor = .windowBackgroundColor
+
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Jamcorder"
-        w.contentView = content
-        w.minSize = NSSize(width: 760, height: 400)
+        w.contentView = web
+        w.minSize = NSSize(width: 780, height: 400)
+        let toolbar = NSToolbar(identifier: "main")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        w.toolbar = toolbar
+        w.toolbarStyle = .unified
         w.isReleasedWhenClosed = false
         w.delegate = self
         w.center()
@@ -476,15 +467,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
 
     var keyboardText: String {
         let names = keyboard?.names ?? []
-        return names.isEmpty ? "No keyboard connected" : "Keyboard: " + names.joined(separator: ", ")
+        return names.isEmpty ? "No keyboard connected" : names.joined(separator: ", ") + " connected"
     }
 
-    /// Bring the bar at the top of the window, and the menu bar icon, up to date.
+    /// Bring the top of the window, and the menu bar icon, up to date.
     func refresh() {
         item.button?.title = loading ? "🎹…" : "🎹"
-        status.stringValue = loading ? "Opening…" : problem.map { "⚠️ " + $0 } ?? keyboardText
-        status.toolTip = status.stringValue
-        guard main != nil else { return }
+        guard let main else { return }
+        main.subtitle = loading ? "Opening…" : problem.map { "⚠️ " + $0 } ?? keyboardText
         func fill(_ popup: NSPopUpButton, _ rows: [(String, String?)], selected: String?) {
             popup.removeAllItems()
             for (title, value) in rows {
@@ -550,7 +540,39 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     }
 }
 
+// MARK: - Toolbar
+
+extension App: NSToolbarDelegate {
+    static let sound = NSToolbarItem.Identifier("sound"), output = NSToolbarItem.Identifier("output")
+
+    func toolbarDefaultItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, Self.sound, .space, Self.output] }
+    func toolbarAllowedItemIdentifiers(_ t: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(t) }
+
+    func toolbar(_: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar _: Bool) -> NSToolbarItem? {
+        let (symbol, name, views) = id == Self.sound ? ("pianokeys", "Piano sound", [instrumentMenu, soundButton] as [NSView])
+            : ("speaker.wave.2", "Play through", [outputMenu])
+        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: name) ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
+        icon.toolTip = name
+        let stack = NSStackView(views: [icon] + views)
+        stack.spacing = 6
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.label = name
+        item.view = stack
+        return item
+    }
+}
+
 // MARK: - Recordings page inside the window
+
+extension App: WKScriptMessageHandler {
+    /// The page's copy buttons.
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let text = message.body as? String else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
 
 extension App: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     func webView(_ web: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {

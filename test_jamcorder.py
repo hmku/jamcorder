@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zlib
 from pathlib import Path
@@ -174,12 +175,25 @@ def test_app_serves_the_page_and_stops_when_its_parent_goes_away():
     p = subprocess.Popen([sys.executable, "-u", Path(__file__).with_name("jamcorder.py"), "app", "--port", str(port),
                           "--device", "no such keyboard"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                          env={**os.environ, "JAMCORDER_DIR": tempfile.mkdtemp()})
+
+    def get(path, **headers):
+        try:
+            r = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers))
+            return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, ""
     for _ in range(100):
         try:
-            page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+            get("/")
             break
         except OSError:
             time.sleep(0.1)
-    assert "No recordings yet" in page
+    for path in ("/", "/library.js", "/clip.js", "/style.css"):
+        assert get(path)[0] == 200
+    empty = json.loads(get("/recordings")[1])
+    assert empty["rows"] == [] and empty["web"] is None
+    assert json.loads(get("/status")[1]) == {"version": empty["version"], "recording": False}
+    assert get("/files/../jamcorder.py")[0] == get("/sessions.jsonl")[0] == 404
+    assert get("/recordings", Host=f"evil.example:{port}")[0] == 403   # another website pointing its name at this Mac
     out, _ = p.communicate(timeout=10)                # closes stdin, as when the app quits or crashes
     assert p.returncode == 0 and "stopped" in out

@@ -1,0 +1,196 @@
+// The recordings page. On the Mac that records, it checks for news every few seconds and adds it without disturbing
+// what's playing. On the web (library?USERNAME) it reads that user's public jamcorder-recordings repo on GitHub.
+const user = location.search.match(/^\?([\w-]+)$/)?.[1];
+const onMac = !user && !location.hostname.endsWith('github.io');
+const repo = `${user}/jamcorder-recordings`;
+const $ = id => document.getElementById(id);
+const rows = new Map();  // file -> {el, day, search}
+let version = null, busy = false;
+
+function span(seconds) {
+  if (seconds < 60) return `${Math.round(seconds)} sec`;
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr ${m % 60} min`;
+}
+
+function dayName(iso) {
+  const day = new Date(iso.slice(0, 10) + 'T12:00'), today = new Date();
+  const ago = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12) - day) / 864e5);
+  if (ago === 0) return 'Today';
+  if (ago === 1) return 'Yesterday';
+  return day.toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric', ...(day.getFullYear() !== today.getFullYear() && {year: 'numeric'})});
+}
+
+const seen = new IntersectionObserver(entries => {
+  for (const e of entries) if (e.isIntersecting) { seen.unobserve(e.target); e.target.clip.load().catch(() => {}); }
+}, {rootMargin: '400px'});
+
+function makeRow(r) {
+  const el = document.createElement('section'), start = new Date(r.start);
+  const url = (onMac ? '/files/' : `https://raw.githubusercontent.com/${repo}/HEAD/`) + r.file.split('/').map(encodeURIComponent).join('/');
+  el.className = 'clip';
+  el.innerHTML = `<div class="row">${Clip.html}<span class="title"></span><span class="about"><span></span><span class="extra"></span></span>
+    <span class="time"></span><button class="open">Share</button><a class="button" download>Download</a></div><canvas></canvas>
+    <div class="share" hidden><span class="range"></span><button class="primary copy">Copy link</button>
+    <input class="url" readonly aria-label="Link" hidden><button class="del" hidden>Delete link</button><span class="note"></span></div>`;
+  el.querySelector('.title').textContent = start.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  el.querySelector('.about span').textContent = span(r.duration_s);
+  el.querySelector('.extra').textContent = ` · ${r.notes.toLocaleString()} notes`;
+  el.querySelector('a').href = url;
+  el.clip = new Clip(el, url);
+  if (onMac) sharing(el, r);
+  else for (const b of el.querySelectorAll('.open, a')) b.remove();  // links are made on the Mac
+  seen.observe(el);
+  const words = start.toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
+  return {el, day: r.start.slice(0, 10), seconds: r.duration_s, search: `${words} ${start.toLocaleDateString()} ${r.start.slice(0, 10)}`.toLowerCase()};
+}
+
+/** Copies text that isn't ready yet. Browsers only allow copying right after a click, so hand them the promise. */
+async function copy(promise) {
+  const native = window.webkit?.messageHandlers?.copy;  // in the Mac app
+  if (native) { native.postMessage(await promise); return true; }
+  try {
+    await navigator.clipboard.write([new ClipboardItem({'text/plain': promise.then(t => new Blob([t], {type: 'text/plain'}))})]);
+    return true;
+  } catch (e) {
+    await promise;  // if making the link failed, say that instead
+    return false;
+  }
+}
+
+function sharing(el, r) {
+  const clip = el.clip, q = s => el.querySelector(s), panel = q('.share'), button = q('.copy'), input = q('.url'), del = q('.del'), note = q('.note');
+  const hint = 'Drag the red ends to share just a part.';
+  let shared = null;  // gist id
+  const reset = text => { shared = null; input.hidden = del.hidden = true; button.textContent = 'Copy link'; note.textContent = text; };
+  const label = () => { const [a, b] = clip.trim; q('.range').textContent = `${Clip.clock(a)} – ${Clip.clock(b)}`; };
+  const call = (method, body) => fetch('/share', {method, headers: {'X-Jamcorder': '1'}, body: JSON.stringify(body)});
+  clip.onTrim = () => { label(); reset(hint); };
+  q('.open').onclick = async () => {
+    if (!panel.hidden) { panel.hidden = true; clip.setTrim(null); return; }
+    await clip.load();
+    clip.setTrim([0, clip.length]);
+    label();
+    reset(hint);
+    panel.hidden = false;
+  };
+  button.onclick = async () => {
+    const [a, b] = clip.trim, whole = a === 0 && b === clip.length;
+    const make = (async () => {
+      const res = await call('POST', {file: r.file, from: +a.toFixed(2), to: whole ? Math.ceil(r.duration_s) : +b.toFixed(2)});
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    })();
+    button.disabled = true;
+    button.textContent = 'Making link…';
+    try {
+      const copied = await copy(make.then(d => d.link)), d = await make;
+      input.value = d.link;
+      input.hidden = false;
+      del.hidden = !d.id;
+      shared = d.id;
+      button.textContent = copied ? 'Copied' : 'Copy link';
+      note.textContent = d.note || (copied ? '' : 'Your link is ready. Press and hold it to copy.');
+      if (copied) setTimeout(() => { button.textContent = 'Copy link'; }, 2000);
+    } catch (e) { reset(e.message); }
+    button.disabled = false;
+  };
+  input.onfocus = () => input.select();
+  del.onclick = async () => {
+    if (!confirm('Delete this link? Anyone who has it will no longer be able to play the clip.')) return;
+    const res = await call('DELETE', {id: shared});
+    if (res.ok) reset('Link deleted. It can take a few minutes to stop working everywhere.');
+    else note.textContent = await res.text();
+  };
+}
+
+function showStats() {
+  const played = new Map(), iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  for (const r of rows.values()) played.set(r.day, (played.get(r.day) || 0) + r.seconds);
+  const ago = n => { const t = new Date(); return iso(new Date(t.getFullYear(), t.getMonth(), t.getDate() - n, 12)); };
+  const days = Array.from({length: 14}, (_, i) => ({date: ago(13 - i), seconds: played.get(ago(13 - i)) || 0}));
+  const first = played.has(ago(0)) ? 0 : 1;  // not played yet today: the streak still counts from yesterday
+  let streak = 0;
+  while (played.has(ago(first + streak))) streak++;
+  const week = days.slice(-7).reduce((sum, x) => sum + x.seconds, 0);
+  $('stats').innerHTML = [[span(days.at(-1).seconds), 'today'], [span(week), 'last 7 days'], [streak, streak === 1 ? 'day in a row' : 'days in a row']]
+    .map(([n, name]) => `<div><b>${n}</b><span class="soft">${name}</span></div>`).join('');
+  const top = Math.max(60, ...days.map(x => x.seconds));
+  $('days').replaceChildren(...days.map((x, i) => {
+    const day = new Date(x.date + 'T12:00'), e = document.createElement('div');
+    e.className = (x.seconds ? '' : 'none ') + (i === days.length - 1 ? 'today' : '');
+    e.title = `${day.toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'})}: ${x.seconds ? span(x.seconds) : 'nothing'}`;
+    e.innerHTML = `<i style="height:${Math.round(56 * x.seconds / top)}px"></i>${day.toLocaleDateString([], {weekday: 'narrow'})}`;
+    return e;
+  }));
+}
+
+function showList() {
+  const find = $('filter').value.trim().toLowerCase(), out = [];
+  let day = null;
+  for (const r of rows.values()) {
+    if (!r.search.includes(find)) continue;
+    if (r.day !== day) {
+      const h = document.createElement('h2');
+      h.textContent = dayName(day = r.day);
+      out.push(h);
+    }
+    out.push(r.el);
+  }
+  const focus = document.activeElement;
+  $('list').replaceChildren(...out);
+  if (focus?.isConnected) focus.focus({preventScroll: true});
+  $('empty').hidden = out.length > 0;
+  $('empty').textContent = rows.size ? 'No recordings match that day.'
+    : 'Nothing recorded yet. Play something, and it shows up here about 10 seconds after you stop.';
+}
+
+async function onWeb() {
+  const file = `${repo}/contents/sessions.jsonl`;
+  let r = await fetch(`https://api.github.com/repos/${file}`, {headers: {Accept: 'application/vnd.github.raw+json'}});
+  if (r.status === 403 || r.status === 429) {  // asked too often: this copy can be 5 minutes old
+    r = await fetch(`https://raw.githubusercontent.com/${repo}/HEAD/sessions.jsonl`);
+  }
+  if (r.status === 404) throw new Error(`${user} has no public recordings.`);
+  if (!r.ok) throw new Error('GitHub didn’t respond. Try again in a while.');
+  const text = await r.text();
+  return {version: text, rows: text.split('\n').filter(Boolean).map(JSON.parse).sort((a, b) => a.start < b.start ? 1 : -1)};
+}
+
+async function update() {
+  if (busy) return;
+  busy = true;
+  try {
+    let d;
+    if (onMac) {
+      const now = await (await fetch('/status')).json();
+      $('live').hidden = !now.recording;
+      if (now.version !== version) d = await (await fetch('/recordings')).json();
+    } else {
+      if (!user) throw new Error('Add a GitHub username to the address, like library?hmku');
+      d = await onWeb();
+    }
+    if (d && d.version !== version) {
+      const old = new Map(rows);
+      rows.clear();
+      for (const r of d.rows) rows.set(r.file, old.get(r.file) || makeRow(r));
+      showStats();
+      showList();
+      $('phone').hidden = !d.web;
+      $('phone').onclick = async () => {
+        const ok = await copy(Promise.resolve(d.web));
+        $('phone').textContent = ok ? 'Copied' : d.web;
+        if (ok) setTimeout(() => { $('phone').textContent = 'Copy phone link'; }, 2000);
+      };
+      version = d.version;
+    }
+  } catch (e) {  // on the Mac, Jamcorder is restarting: try again next time
+    if (!onMac && !rows.size) { $('empty').hidden = false; $('empty').textContent = e.message; }
+  } finally { busy = false; }
+}
+
+if (user) document.title = `${user}’s piano recordings`;
+$('filter').oninput = showList;
+if (onMac) setInterval(update, 2000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) update(); });
+update();
