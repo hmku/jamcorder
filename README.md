@@ -5,8 +5,11 @@ file in `~/Jamcorder/YYYY/MM/`, with nothing to press, and you browse it all in 
 
 ## Install (once)
 ```bash
-git clone <this repo> && cd <repo> && ./install.sh
+git clone <this repo> ~/jamcorder-src && cd ~/jamcorder-src && ./install.sh
 ```
+Don't clone into `~/jamcorder`: macOS ignores case by default, so that is the same folder as `~/Jamcorder`,
+where the recordings are kept.
+
 Then bookmark **http://localhost:8765**: playback with a piano roll, downloads, practice time today and
 this week, a 14-day chart and your streak. The recorder and the page both run in the background, start
 at login and restart if they crash. The recorder reconnects if you unplug the keyboard.
