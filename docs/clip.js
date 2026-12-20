@@ -21,6 +21,7 @@ const Clip = (() => {
     try { return await plugin?.postMessage(message) === true; } catch (e) { return false; }
   }
 
+  const TAIL = 3;  // seconds for the last notes to fade away
   const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const color = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -58,7 +59,7 @@ const Clip = (() => {
       }).then(raw => {
         this.raw = raw;
         this.sequence = core.sequences.applySustainControlChanges(raw);  // so notes ring as long as the pedal held them
-        this.length = this.sequence.totalTime;
+        this.length = this.sequence.totalTime + TAIL;
         this.render();
       }).catch(e => { this.loading = null; throw e; });
     }
@@ -128,7 +129,7 @@ const Clip = (() => {
       if (this.state !== 'playing') return;
       const at = this.onPlugin ? (performance.now() - this.started) / 1000 : Piano.position() ?? this.position;
       this.position = Math.min(this.length, at);
-      if (this.position >= this.length) { this.pause(!this.onPlugin); this.position = this.trim ? this.trim[0] : 0; return this.draw(); }
+      if (this.position >= this.length) { this.pause(true); this.position = this.trim ? this.trim[0] : 0; return this.draw(); }
       if (this.trim && this.position >= this.trim[1]) { this.pause(!this.onPlugin); this.position = this.trim[0]; return this.draw(); }
       this.draw();
       requestAnimationFrame(() => this.tick());

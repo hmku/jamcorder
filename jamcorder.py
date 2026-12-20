@@ -110,7 +110,8 @@ class Recorder:
         quiet = now - s.last_t
         sounding = bool(s.held) or s.sustain
         if (quiet >= self.idle and not sounding) or quiet >= self.max_hold:
-            return self.close(end_t=s.last_t + min(quiet, 1.0))
+            # A chord still held or pedalled keeps ringing: leave it time to fade before the file releases it.
+            return self.close(end_t=s.last_t + min(quiet, 15.0 if sounding else 1.0))
         return None
 
     def close(self, end_t: float | None = None) -> Path | None:

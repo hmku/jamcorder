@@ -72,7 +72,7 @@ def test_short_noodle_discarded_and_stuck_note_flushed():
     mid = mido.MidiFile(p)
     offs = [m for m in mid if m.type == "note_off"]
     assert len(offs) == 4                             # hanging notes closed in the file
-    assert abs(mid.length - 4.0) < 0.05
+    assert abs(mid.length - 18.0) < 0.05              # 15 s after the last one, so they can fade
     assert TICKS_PER_SEC == 960
 
 

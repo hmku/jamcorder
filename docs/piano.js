@@ -69,16 +69,16 @@ const Piano = (() => {
   }
 
   /** One note, from `skip` seconds into it. Every start and end that isn't the sample's own is faded, or it would click. */
-  function strike(ctx, out, n, when, skip = 0, length = n.endTime - (n.startTime || 0) - skip) {
+  function strike(ctx, out, n, when, skip = 0, length = n.endTime - (n.startTime || 0) - skip, fade = .08) {
     const {buffer, lead} = samples.get(name(n));
     if (lead + skip >= buffer.duration || length <= 0) return;
     const source = new AudioBufferSourceNode(ctx, {buffer}), gain = new GainNode(ctx, {gain: 0});
     gain.gain.setValueAtTime(0, when);
     gain.gain.linearRampToValueAtTime(1, when + (skip ? .02 : .002));
-    gain.gain.setTargetAtTime(0, when + Math.max(length, .03), .08);
+    gain.gain.setTargetAtTime(0, when + Math.max(length, .03), fade);
     source.connect(gain).connect(out);
     source.start(when, lead + skip);
-    source.stop(when + length + .8);
+    source.stop(when + length + 10 * fade);
   }
 
   /** Play from `at` to `until`, in seconds. */
@@ -87,11 +87,13 @@ const Piano = (() => {
     const out = new GainNode(ctx), zero = ctx.currentTime + .1 - at;
     out.connect(master);
     const queue = notes.filter(n => n.endTime > at && (n.startTime || 0) < until).sort((a, b) => (a.startTime || 0) - (b.startTime || 0));
+    const last = Math.min(until, Math.max(...queue.map(n => n.endTime)));  // whatever sounds at the end fades slowly
     let next = 0;
     const schedule = () => {
       for (; next < queue.length && zero + (queue[next].startTime || 0) < ctx.currentTime + AHEAD; next++) {
         const n = queue[next], from = Math.max(at, n.startTime || 0);
-        strike(ctx, out, n, Math.max(ctx.currentTime, zero + from), from - (n.startTime || 0), Math.min(n.endTime, until) - from);
+        strike(ctx, out, n, Math.max(ctx.currentTime, zero + from), from - (n.startTime || 0), Math.min(n.endTime, until) - from,
+          n.endTime > last - .5 ? .5 : .08);
       }
       if (next === queue.length) clearInterval(timer);
     };
