@@ -2,13 +2,18 @@
 import base64
 import io
 import json
+import os
+import socket
 import subprocess
+import sys
 import tempfile
 import time
+import urllib.request
 import zlib
 from pathlib import Path
 
 import mido
+import pytest
 
 from jamcorder import PLAYER_URL, TICKS_PER_SEC, Backup, Recorder, Shares, pack
 
@@ -159,3 +164,22 @@ def test_shares_are_reused_deleted_and_fall_back_to_a_long_link(monkeypatch):
     monkeypatch.setattr("jamcorder.gist_api", offline)
     got = s.create(name, 0, 2)
     assert got["link"].startswith(PLAYER_URL + "#1.") and "offline" in got["note"] and s.load() == {}
+
+
+def test_app_serves_the_page_and_stops_when_its_parent_goes_away():
+    pytest.importorskip("rtmidi")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    p = subprocess.Popen([sys.executable, "-u", Path(__file__).with_name("jamcorder.py"), "app", "--port", str(port),
+                          "--device", "no such keyboard"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                         env={**os.environ, "JAMCORDER_DIR": tempfile.mkdtemp()})
+    for _ in range(100):
+        try:
+            page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+            break
+        except OSError:
+            time.sleep(0.1)
+    assert "No recordings yet" in page
+    out, _ = p.communicate(timeout=10)                # closes stdin, as when the app quits or crashes
+    assert p.returncode == 0 and "stopped" in out

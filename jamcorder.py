@@ -5,7 +5,8 @@ Listens to your keyboard's MIDI input all the time. As soon as you play a note
 a session starts; after a stretch of silence (default 10 s) it is saved as a
 .mid file under ~/jamcorder-recordings/YYYY/MM/. Nothing to press, nothing to remember.
 
-    python jamcorder.py record            # run the recorder (install.sh runs it at login)
+    python jamcorder.py app               # recorder + web page together (what Jamcorder.app runs)
+    python jamcorder.py record            # just the recorder
     python jamcorder.py devices           # list MIDI inputs
     python jamcorder.py stats             # practice time per day / week
     python jamcorder.py serve             # browse + play back recordings at http://localhost:8765
@@ -225,7 +226,7 @@ def cmd_record(a: argparse.Namespace) -> None:
     def wanted(name: str) -> bool:
         if a.device:
             return a.device.lower() in name.lower()
-        return not any(x in name.lower() for x in ("through", "iac"))
+        return not any(x in name.lower() for x in ("through", "iac", "logic pro virtual"))
 
     def refresh() -> None:
         names = set(mido.get_input_names())
@@ -626,6 +627,23 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
 
+def cmd_app(a: argparse.Namespace) -> None:
+    """Runs until stdin closes, so it always stops with the app that started it (even if that crashes), after saving."""
+    def serve() -> None:
+        try:
+            cmd_serve(a)
+        except OSError as e:  # e.g. the port is taken: recording matters more than the page
+            log(f"! the recordings page could not start: {e}")
+
+    def stop_with_parent() -> None:
+        while sys.stdin.buffer.read(4096):
+            pass
+        os.kill(os.getpid(), signal.SIGTERM)
+    threading.Thread(target=serve, daemon=True).start()
+    threading.Thread(target=stop_with_parent, daemon=True).start()
+    cmd_record(a)
+
+
 def cmd_serve(a: argparse.Namespace) -> None:
     HOME.mkdir(parents=True, exist_ok=True)
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
@@ -636,18 +654,21 @@ def cmd_serve(a: argparse.Namespace) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
+    both = sub.add_parser("app", help="recorder and web page together, until stdin closes")
     r = sub.add_parser("record", help="always-on recorder")
-    r.add_argument("--device", help="only record inputs whose name contains this (default: all keyboards)")
-    r.add_argument("--idle", type=float, default=10.0, help="seconds of silence that end a session")
-    r.add_argument("--min-notes", type=int, default=3, help="discard sessions with fewer notes")
+    w = sub.add_parser("serve", help="web page to browse and play recordings")
+    for x in (both, r):
+        x.add_argument("--device", help="only record inputs whose name contains this (default: all keyboards)")
+        x.add_argument("--idle", type=float, default=10.0, help="seconds of silence that end a session")
+        x.add_argument("--min-notes", type=int, default=3, help="discard sessions with fewer notes")
+    for x in (both, w):
+        x.add_argument("--port", type=int, default=8765)
+        x.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to open it from your phone on the same Wi-Fi")
     sub.add_parser("devices", help="list MIDI inputs")
     s = sub.add_parser("stats", help="practice time per day")
     s.add_argument("--days", type=int, default=14)
-    w = sub.add_parser("serve", help="web page to browse and play recordings")
-    w.add_argument("--port", type=int, default=8765)
-    w.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to open it from your phone on the same Wi-Fi")
     a = p.parse_args()
-    {"record": cmd_record, "devices": cmd_devices, "stats": cmd_stats, "serve": cmd_serve}[a.cmd](a)
+    {"app": cmd_app, "record": cmd_record, "devices": cmd_devices, "stats": cmd_stats, "serve": cmd_serve}[a.cmd](a)
 
 
 if __name__ == "__main__":

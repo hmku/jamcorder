@@ -1,30 +1,34 @@
 # Jamcorder (DIY)
 
-Always-on recorder for a MIDI keyboard plugged into a Mac. Everything you play is saved as a `.mid`
-file in `~/jamcorder-recordings/YYYY/MM/`, with nothing to press, and you browse it all in your browser.
+One Mac app for playing a MIDI keyboard. Everything you play is recorded, with nothing to press, and you can play
+through any piano plug-in you own without opening a DAW.
 
 ## Install (once)
 ```bash
-git clone <this repo> ~/jamcorder && cd ~/jamcorder && ./install.sh
+git clone https://github.com/hmku/jamcorder ~/jamcorder && cd ~/jamcorder && ./install.sh
 ```
-Then bookmark **http://localhost:8765**: playback with a piano roll, downloads, practice time today and
-this week, a 14-day chart and your streak. New recordings appear on the open page by themselves. The recorder and the page both run in the background, start
-at login and restart if they crash. The recorder reconnects if you unplug the keyboard.
+It needs Apple's command line tools (`xcode-select --install`). This builds **Jamcorder** into `~/Applications`, opens
+it, and opens it again at every login. To update, run `git pull && ./install.sh`.
 
-Options (re-run `./install.sh` with them):
+- **The window** has your piano sound at the top and your recordings below: playback with a piano roll, downloads,
+  practice time, a 14-day chart and your streak. New recordings appear by themselves.
+- **Close the window** and it keeps recording, with a 🎹 in the menu bar. **Quit** stops recording until you open it again.
+- The recordings page is also at **http://localhost:8765** in any browser while Jamcorder is running.
+- If it crashes, it saves what you were playing and reopens itself. It reconnects if you unplug the keyboard.
+
+Options (re-run `./install.sh` with them, also when you update):
 - `RECORD_ARGS='--device "Roland"' ./install.sh`: record only the input whose name contains this (see `devices` below)
 - `RECORD_ARGS='--idle 20' ./install.sh`: wait 20 s of silence instead of 10 before ending a recording
 - `LIBRARY_HOST=0.0.0.0 ./install.sh`: open the page from your phone on the same Wi-Fi at `http://<mac-name>.local:8765`
 
-## Playing through a piano plug-in (no DAW needed)
-The installer also adds **Jamcorder Piano** to `~/Applications`. It's a menu bar app (🎹) that plays your keyboard
-through any Audio Unit instrument on your Mac, such as Pianoteq, LABS, or Noire in Kontakt:
-1. Quit Logic or any other app already playing the keyboard, or you'll hear every note twice.
-2. Open Jamcorder Piano and pick your plug-in from the 🎹 menu. Its window opens: choose a sound there.
-3. Close the window and play. Your plug-in and its sound come back next time; tick **Open at Login** to always have it.
+## Playing through a piano plug-in
+Pick any Audio Unit instrument on your Mac, such as Pianoteq, LABS, or Kontakt (for Noire), under **Piano sound**. Its
+window opens: choose a sound there, then close it. Jamcorder remembers it. Quit Logic or any other app that's also
+playing the keyboard, or you'll hear every note twice.
 
-If there's a delay between key and sound, use **Play Through** to pick wired speakers or headphones, not Bluetooth.
-Recordings store the notes, not the plug-in's sound, so playback on the page uses its own piano.
+If there's a delay between key and sound, use **Play through** to pick wired speakers or headphones, not Bluetooth.
+If your keyboard makes its own sound, leave it on **None (just record)**. Recordings store the notes, not the plug-in's
+sound, so playback uses its own piano.
 
 ## Sharing a clip
 Click **Share** next to a recording, pick the part you want, then **Get link**. Whoever opens it can listen in their
@@ -42,7 +46,7 @@ clip packed inside, which some apps cut off. The player is `docs/index.html`, se
 ## Backup to GitHub (optional)
 If the recordings folder is a git repo, each new recording is committed and pushed to its `origin` in the
 background. If you're offline it retries every 5 minutes. To set it up with a private repo (needs
-[`gh`](https://cli.github.com), logged in), then re-run `./install.sh` with your usual options:
+[`gh`](https://cli.github.com), logged in), then quit and reopen Jamcorder:
 ```bash
 cd ~/jamcorder-recordings && git init -b main && printf '*.log\n*.tmp\n.DS_Store\n' > .gitignore
 git add -A && git commit -m "First recordings"
@@ -53,9 +57,10 @@ To restore on a new Mac, clone that repo to `~/jamcorder-recordings` before inst
 ## Troubleshooting
 ```bash
 ~/.jamcorder/venv/bin/python ~/.jamcorder/jamcorder.py devices   # MIDI inputs it can see
-tail ~/jamcorder-recordings/com.jamcorder.recorder.log          # a "saved ..." line after each recording
+tail ~/jamcorder-recordings/jamcorder.log                       # a "saved" line after each recording
 ```
 Uninstall: `./install.sh uninstall` (recordings are kept).
 
 ## Development
-`pip install mido pytest && pytest -q`
+`pip install mido python-rtmidi pytest && pytest -q`. The app is `app/Jamcorder.swift`; it runs `jamcorder.py app` for
+recording and the page.
