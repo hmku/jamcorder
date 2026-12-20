@@ -320,3 +320,28 @@ def test_sheet_music_marks_sharps_flats_and_naturals(tmp_path):
     marks = [(n.findtext("pitch/step"), n.findtext("pitch/alter"), n.findtext("accidental"))
              for n in ET.fromstring(xml).iter("note") if n.findtext("staff") == "1" and n.find("pitch") is not None]
     assert [m for m in marks if m[0] == "F"] == [("F", "1", "sharp"), ("F", None, "natural")] * 4
+
+
+def test_hands_follow_their_own_part_of_the_keyboard():
+    """A left hand rolling up from the bass to middle C, just under a right-hand tune with chords that comes down to D:
+    every note goes to the hand that played it. And a tune alone stays in the right hand."""
+    rnd, notes, played, t = random.Random(4), [], {}, 0.0
+    for bar in range(24):
+        root = 36 + rnd.choice([0, 3, 5])
+        for k, p in enumerate([root, root + 7, root + 12, root + 16, root + 19, root + 16, root + 12, root + 7]):  # up to C4
+            n = sheet.Note(t + k * .25, t + k * .25 + .3, p, 60)
+            notes.append(n); played[id(n)] = "L"
+        for k in range(4):
+            top = 69 + rnd.randint(0, 10)
+            for p in ([top, top - 4, top - 7] if k % 2 == 0 else [top]):
+                n = sheet.Note(t + k * .5 + .01, t + k * .5 + .45, p, 75)
+                notes.append(n); played[id(n)] = "R"
+        t += 2
+    cs = sheet.chords(sorted(notes, key=lambda n: n.start))
+    sheet.split_hands(cs)
+    wrong = sum((n.pitch >= c.split) != (played[id(n)] == "R") for c in cs for n in c.notes)
+    assert wrong == 0
+    tune = [sheet.Note(i * .4, i * .4 + .35, p, 70) for i, p in enumerate([62, 64, 65, 67, 69, 67, 65, 64, 62])]
+    cs = sheet.chords(tune)
+    sheet.split_hands(cs)
+    assert all(n.pitch >= c.split for c in cs for n in c.notes)
