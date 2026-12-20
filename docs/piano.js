@@ -41,24 +41,36 @@ const Piano = (() => {
     return `p${pitch}_v${VELOCITIES.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a)}`;
   };
 
+  /** Safari cuts the start off these files, so every note would click. Without their "Info" tag, nobody trims them. */
+  async function decode(bytes) {
+    const head = new Uint8Array(bytes, 0, Math.min(200, bytes.byteLength));
+    const tag = String.fromCharCode(...head).search(/Info|Xing/);
+    if (tag >= 0) head.fill(0, tag, tag + 4);
+    const buffer = await ctx.decodeAudioData(bytes), d = buffer.getChannelData(0);
+    const peak = d.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    const first = d.findIndex(v => Math.abs(v) > peak * .04);
+    return {buffer, lead: Math.max(0, first / buffer.sampleRate - .003)};  // lead: the silence before the note
+  }
+
   function load(notes) {
     return Promise.all([...new Set(notes.map(name))].map(async key => {
       if (samples.has(key)) return;
       const r = await fetch(`${SAMPLES}${key}.mp3`);
       if (!r.ok) throw new Error(r.status);
-      samples.set(key, await ctx.decodeAudioData(await r.arrayBuffer()));
+      samples.set(key, await decode(await r.arrayBuffer()));
     }));
   }
 
   /** One note, from `skip` seconds into it. Every start and end that isn't the sample's own is faded, or it would click. */
   function strike(ctx, out, n, when, skip = 0, length = n.endTime - (n.startTime || 0) - skip) {
-    const buffer = samples.get(name(n));
-    if (skip >= buffer.duration || length <= 0) return;
-    const source = new AudioBufferSourceNode(ctx, {buffer}), gain = new GainNode(ctx, {gain: skip ? 0 : 1});
-    if (skip) { gain.gain.setValueAtTime(0, when); gain.gain.linearRampToValueAtTime(1, when + .02); }
+    const {buffer, lead} = samples.get(name(n));
+    if (lead + skip >= buffer.duration || length <= 0) return;
+    const source = new AudioBufferSourceNode(ctx, {buffer}), gain = new GainNode(ctx, {gain: 0});
+    gain.gain.setValueAtTime(0, when);
+    gain.gain.linearRampToValueAtTime(1, when + (skip ? .02 : .002));
     gain.gain.setTargetAtTime(0, when + Math.max(length, .03), .08);
     source.connect(gain).connect(out);
-    source.start(when, skip);
+    source.start(when, lead + skip);
     source.stop(when + length + .8);
   }
 
