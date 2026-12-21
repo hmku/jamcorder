@@ -1,4 +1,4 @@
 {
   "cleanUrls": true,
-  "rewrites": [{"source": "/:name([A-Za-z0-9_-]+)", "destination": "/library.html"}]
+  "rewrites": [{"source": "/:name([A-Za-z0-9_-]+)", "destination": "/library"}]
 }
