@@ -70,7 +70,7 @@ Set up the backup above, then make that repo public:
 ```bash
 gh repo edit jamcorder-recordings --visibility public --accept-visibility-change-consequences
 ```
-All your recordings now play at `https://jamcorder.harrisonku.com/library?YOUR-GITHUB-NAME`, even with your Mac off, for
+All your recordings now play at `https://jamcorder.harrisonku.com/YOUR-GITHUB-NAME`, even with your Mac off, for
 anyone who has that address or finds the repo. **Copy phone link** in Jamcorder copies it.
 
 In the Mac app, recordings play through the piano plug-in you chose. In a browser or on a phone they use a built-in piano sound.
@@ -97,5 +97,5 @@ Uninstall: `./install.sh uninstall` (recordings are kept).
 ## Development
 `pip install mido python-rtmidi pytest && pytest -q` (the tests also need [Node](https://nodejs.org), to run the page's
 own code). The app is `app/Jamcorder.swift`; it runs `jamcorder.py app` for recording and the page. The page is `docs/`,
-which GitHub Pages also serves as the website: `library.html` works out where it is (the Mac, `library?NAME`, or the
+which Vercel serves as the website (`docs/vercel.json`): `library.html` works out where it is (the Mac, `/NAME`, or the
 website) and `recorder.js` is the website's recorder.

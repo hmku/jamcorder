@@ -1,9 +1,10 @@
 // The recordings page, in one of three places:
 // - mac: served by Jamcorder on the Mac that records. It checks for news every second and adds it without disturbing
 //   what's playing.
-// - github (library?USERNAME): plays that user's public jamcorder-recordings repo on GitHub.
+// - github (/USERNAME or library?USERNAME): plays that user's public jamcorder-recordings repo on GitHub.
 // - browser (the website, without a name; any host but this computer): records a keyboard plugged into this computer and keeps it in this browser.
-const user = location.search.match(/^\?([\w-]+)$/)?.[1];
+const user = location.search.match(/^\?([\w-]+)$/)?.[1]
+  || location.pathname.match(/^\/(?!library$|index$)([\w-]+)$/)?.[1];  // the website's short address
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);  // Jamcorder on the Mac serves the page here
 const mode = user && user !== 'here' ? 'github' : !local || user === 'here' ? 'browser' : 'mac';
 const onMac = mode === 'mac';
@@ -157,7 +158,7 @@ let writer = null, jobs = 0;
 const waiting = new Map();
 function writeDown(midi, title, fix) {
   if (!writer) {
-    writer = new Worker('sheet.js?10');
+    writer = new Worker('sheet.js?11');
     writer.onmessage = e => { waiting.get(e.data.id)?.(e.data); waiting.delete(e.data.id); };
     writer.onerror = () => {  // it ran out of memory, or couldn't load
       for (const done of waiting.values()) done({error: 'Couldn’t write this one down.'});
@@ -361,6 +362,7 @@ async function onWeb() {
   if (r.status === 404) throw new Error(`${user} has no public recordings.`);
   if (!r.ok) throw new Error('GitHub didn’t respond. Try again in a while.');
   const text = await r.text();
+  People.add(user);  // so the home page links back here
   return {version: text, rows: text.split('\n').filter(Boolean).map(JSON.parse).sort((a, b) => a.start < b.start ? 1 : -1)};
 }
 
@@ -427,7 +429,60 @@ async function update() {
   }
 }
 
-if (mode === 'github') document.title = `${user}’s piano recordings`;
+/** Where someone's recordings are: the short address on the website, the long one elsewhere. */
+const pageOf = name => !local && !location.hostname.endsWith('github.io') ? new URL(name, location.origin).href : `library?${name}`;
+
+/** People whose pages this browser opened, latest first. */
+const People = {
+  KEY: 'jamcorder-people',
+  seen() { try { return JSON.parse(localStorage.getItem(this.KEY)) || []; } catch { return []; } },
+  add(name) {
+    const all = [name, ...this.seen().filter(n => n.toLowerCase() !== name.toLowerCase())].slice(0, 12);
+    try { localStorage.setItem(this.KEY, JSON.stringify(all)); } catch {}
+  },
+  /** Everyone with a public jamcorder-recordings repo, as GitHub's search finds them. */
+  async everyone() {
+    const kept = sessionStorage.getItem(this.KEY);
+    if (kept) return JSON.parse(kept);
+    const r = await fetch('https://api.github.com/search/repositories?q=jamcorder-recordings+in:name&sort=updated&per_page=100');
+    if (!r.ok) return [];
+    const names = (await r.json()).items.filter(x => x.name === 'jamcorder-recordings' && !x.fork).map(x => x.owner.login);
+    sessionStorage.setItem(this.KEY, JSON.stringify(names));
+    return names;
+  },
+};
+
+/** On the website's home page: the people you've opened, then everyone else, and a box for a name. */
+async function people() {
+  const box = $('people'), list = box.querySelector('.names');
+  const link = (name, yours) => {
+    const a = document.createElement('a');
+    a.className = 'button' + (yours ? ' yours' : '');
+    a.href = pageOf(name);
+    a.textContent = name;
+    return a;
+  };
+  const seen = People.seen();
+  const show = all => {
+    const low = new Set(seen.map(n => n.toLowerCase()));
+    list.replaceChildren(...seen.map(n => link(n, true)), ...all.filter(n => !low.has(n.toLowerCase())).map(n => link(n)));
+    box.hidden = false;
+  };
+  show([]);
+  box.querySelector('form').onsubmit = e => {
+    e.preventDefault();
+    const name = e.target.name.value.trim().replace(/^@/, '');
+    if (/^[\w-]+$/.test(name)) location.href = pageOf(name);
+  };
+  show(await People.everyone().catch(() => []));
+}
+
+if (mode === 'github') {
+  document.title = `${user}’s piano recordings`;
+  $('whose').hidden = false;
+  $('whose').querySelector('b').textContent = `${user}’s recordings`;
+}
+if (mode === 'browser') people();
 if (mode === 'browser') keyboard();
 $('filter').oninput = showList;
 if (onMac) setInterval(update, 1000);

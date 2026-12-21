@@ -499,7 +499,7 @@ def web_page() -> str | None:
     except (subprocess.SubprocessError, OSError):
         return None
     m = re.search(r"github\.com[:/]([\w-]+)/jamcorder-recordings(\.git)?$", origin)
-    return f"{PLAYER_URL}library?{m[1]}" if m else None
+    return f"{PLAYER_URL}{m[1]}" if m else None
 
 
 class Handler(SimpleHTTPRequestHandler):

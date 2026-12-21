@@ -4,7 +4,7 @@
 <meta property="og:title" content="A piano clip from Jamcorder">
 <meta property="og:description" content="Open to listen.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>">
-<link rel="stylesheet" href="style.css?10">
+<link rel="stylesheet" href="style.css?11">
 <style>
 body { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; }
 main { width: 100%; align-self: center; padding-bottom: 28px; }
@@ -23,8 +23,8 @@ footer { text-align: center; padding: 20px; font-size: 13px; }
 </main>
 <footer class="soft">Recorded with <a href="https://github.com/hmku/jamcorder">Jamcorder</a> · <a href="library">Record your own</a></footer>
 <script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js"></script>
-<script src="piano.js?10"></script>
-<script src="clip.js?10"></script>
+<script src="piano.js?11"></script>
+<script src="clip.js?11"></script>
 <script>
 const MAX = 5e6;  // refuse links that unpack to something absurd
 const bytes = text => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));

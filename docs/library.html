@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- Served by Jamcorder on your Mac, and by GitHub Pages as library?USERNAME, which plays that user's public recordings. -->
+<!-- Served by Jamcorder on your Mac, and as the website: /USERNAME (or library?USERNAME) plays that user's public recordings. -->
 <html lang="en"><head><meta charset="utf-8"><title>Jamcorder</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="apple-mobile-web-app-title" content="Jamcorder">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>">
-<link rel="stylesheet" href="style.css?10">
+<link rel="stylesheet" href="style.css?11">
 <style>
 header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px 40px; }
 .stats { display: flex; gap: 32px; }
@@ -42,9 +42,21 @@ h2 { margin: 30px 0 4px; padding-bottom: 8px; font-size: 15px; font-weight: 600;
 .keys { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 24px; }
 .keys .listening::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #3a3; }
 #kept { margin-top: 28px; font-size: 13px; }
-@media (max-width: 560px) { .days { width: 100%; justify-content: space-between; } .bar input { flex: 1; width: auto; font-size: 16px; } }
+#whose { margin-bottom: 22px; font-size: 15px; }
+#whose a { color: var(--soft); text-decoration: none; }
+#whose b { font-weight: 600; }
+#people { margin-top: 44px; }
+#people p { margin: 8px 0 12px; font-size: 13px; }
+#people .names { display: flex; flex-wrap: wrap; gap: 8px; }
+#people .names a { background: var(--fill); color: var(--text); }
+#people .names a.yours { font-weight: 600; }
+#people form { display: flex; gap: 8px; margin-top: 12px; }
+#people input { width: 220px; padding: 5px 10px; border: 0; border-radius: 6px; background: var(--fill); }
+#people form button { background: var(--fill); color: var(--text); }
+@media (max-width: 560px) { #people input { flex: 1; width: auto; font-size: 16px; } .days { width: 100%; justify-content: space-between; } .bar input { flex: 1; width: auto; font-size: 16px; } }
 </style></head><body>
 <main>
+<nav id="whose" hidden><a href="library">Jamcorder</a> <span class="soft">/</span> <b></b></nav>
 <header><div class="stats" id="stats"></div><div class="days" id="days"></div></header>
 <div class="keys" id="keys" role="status" hidden><span></span> <button class="primary" hidden>Connect keyboard</button></div>
 <div class="bar"><input id="filter" type="search" placeholder="Find a day" aria-label="Find a day">
@@ -54,12 +66,16 @@ h2 { margin: 30px 0 4px; padding-bottom: 8px; font-size: 15px; font-weight: 600;
 <div id="list"></div>
 <p id="empty" class="soft" hidden></p>
 <p id="kept" class="soft" hidden>These recordings are kept in this browser only. Download any you want to keep for good.</p>
+<section id="people" hidden><h2>Recordings on Jamcorder</h2>
+  <p class="soft">Anyone recording with the Mac app. The ones you’ve opened come first.</p>
+  <div class="names"></div>
+  <form><input name="name" placeholder="Someone’s GitHub name" aria-label="Someone’s GitHub name" autocapitalize="off" autocorrect="off" spellcheck="false"> <button>Open</button></form></section>
 </main>
 <script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js"></script>
-<script src="piano.js?10"></script>
-<script src="clip.js?10"></script>
-<script src="live.js?10"></script>
-<script src="midi.js?10"></script>
-<script src="recorder.js?10"></script>
-<script src="library.js?10"></script>
+<script src="piano.js?11"></script>
+<script src="clip.js?11"></script>
+<script src="live.js?11"></script>
+<script src="midi.js?11"></script>
+<script src="recorder.js?11"></script>
+<script src="library.js?11"></script>
 </body></html>
