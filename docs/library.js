@@ -2,12 +2,13 @@
 // - mac: served by Jamcorder on the Mac that records. It checks for news every second and adds it without disturbing
 //   what's playing.
 // - github (library?USERNAME): plays that user's public jamcorder-recordings repo on GitHub.
-// - browser (the website, without a name): records a keyboard plugged into this computer and keeps it in this browser.
+// - browser (the website, without a name; any host but this computer): records a keyboard plugged into this computer and keeps it in this browser.
 const user = location.search.match(/^\?([\w-]+)$/)?.[1];
-const mode = user && user !== 'here' ? 'github' : location.hostname.endsWith('github.io') || user === 'here' ? 'browser' : 'mac';
+const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);  // Jamcorder on the Mac serves the page here
+const mode = user && user !== 'here' ? 'github' : !local || user === 'here' ? 'browser' : 'mac';
 const onMac = mode === 'mac';
 const repo = `${user}/jamcorder-recordings`;
-const PLAYER = onMac ? 'https://hmku.github.io/jamcorder/' : new URL('./', location.href).href;  // plays shared clips
+const PLAYER = onMac ? 'https://jamcorder.harrisonku.com/' : new URL('./', location.href).href;  // plays shared clips
 const $ = id => document.getElementById(id);
 const rows = new Map();  // file -> {el, day, search}
 let version = null, busy = false, again = false;

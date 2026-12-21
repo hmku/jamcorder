@@ -3,7 +3,7 @@
 One Mac app for playing a MIDI keyboard. Everything you play is recorded, with nothing to press, and you can play
 through any piano plug-in you own without opening a DAW.
 
-No Mac, or just want to try it? **[hmku.github.io/jamcorder](https://hmku.github.io/jamcorder/)** records a keyboard in
+No Mac, or just want to try it? **[jamcorder.harrisonku.com](https://jamcorder.harrisonku.com/)** records a keyboard in
 the browser. See [the website](#the-website) below.
 
 ## Install (once)
@@ -70,13 +70,13 @@ Set up the backup above, then make that repo public:
 ```bash
 gh repo edit jamcorder-recordings --visibility public --accept-visibility-change-consequences
 ```
-All your recordings now play at `https://hmku.github.io/jamcorder/library?YOUR-GITHUB-NAME`, even with your Mac off, for
+All your recordings now play at `https://jamcorder.harrisonku.com/library?YOUR-GITHUB-NAME`, even with your Mac off, for
 anyone who has that address or finds the repo. **Copy phone link** in Jamcorder copies it.
 
 In the Mac app, recordings play through the piano plug-in you chose. In a browser or on a phone they use a built-in piano sound.
 
 ## The website
-[hmku.github.io/jamcorder](https://hmku.github.io/jamcorder/) is the same page without the Mac app: plug a keyboard into
+[jamcorder.harrisonku.com](https://jamcorder.harrisonku.com/) is the same page without the Mac app: plug a keyboard into
 any computer, open it in Chrome or Edge (or Chrome on Android), click **Connect keyboard** and play. It records the
 same way, with the same live view, sheet music, sharing and downloads. The differences:
 - It only records while the page is open (it can be in a background tab). If the tab closes mid-piece, what you played so

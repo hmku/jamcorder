@@ -40,7 +40,7 @@ HOME = Path(os.environ.get("JAMCORDER_DIR", Path.home() / "jamcorder-recordings"
 INDEX_LOCK = threading.Lock()  # held to change the index: recordings are added and deleted on different threads
 INDEX = "sessions.jsonl"
 SHARES = "shares.json"
-PLAYER_URL = "https://hmku.github.io/jamcorder/"  # docs/index.html, plays shared clips
+PLAYER_URL = "https://jamcorder.harrisonku.com/"  # docs/index.html, plays shared clips (also at hmku.github.io/jamcorder)
 TICKS_PER_BEAT = 480
 TEMPO = 500_000  # µs per beat = 120 bpm -> 960 ticks per second
 TICKS_PER_SEC = TICKS_PER_BEAT * 1_000_000 / TEMPO
