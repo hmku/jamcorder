@@ -20,8 +20,34 @@ import mido
 import pytest
 
 import jamcorder
-import sheet
 from jamcorder import PLAYER_URL, TICKS_PER_SEC, Backup, Recorder, Shares, pack
+
+
+DOCS = Path(__file__).resolve().parent / "docs"
+
+
+def node(script, data=None):
+    """Runs the page's own JavaScript (docs/) in Node, handing it `data`, and returns what it prints, read as JSON."""
+    out = subprocess.run(["node", "-e", "const data = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n" + script],
+                         input=json.dumps(data), capture_output=True, text=True, cwd=DOCS, timeout=300)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def write_down_all(jobs):
+    """Sheet music (docs/sheet.js) for [(file, fixes)], as (MusicXML, what was guessed) or an error message."""
+    return [(got["xml"], got) if "xml" in got else got["error"] for got in node("""
+        const Sheet = require('./sheet.js'), fs = require('fs');
+        console.log(JSON.stringify(data.map(([file, fix]) => {
+          try { return Sheet.make(fs.readFileSync(file), '', fix.meter || null, fix.shift || 0, fix.speed || 1); }
+          catch (e) { return {error: e.message}; }
+        })));""", [[str(f), fix] for f, fix in jobs])]
+
+
+def write_down(path, **fix):
+    got = write_down_all([(path, fix)])[0]
+    assert not isinstance(got, str), got
+    return got
 
 
 def on(n, v=80):
@@ -256,7 +282,7 @@ def play(path, quarter, bars, beats):
 @pytest.mark.parametrize("beats", [3, 4])
 def test_sheet_music_follows_a_drifting_tempo(tmp_path, beats):
     path = play(tmp_path, lambda b: .55 * (1 + .2 * math.sin(b / 9)) * (1 + .02 * (-1) ** b), 16, beats)
-    xml, guess = sheet.make(path)
+    xml, guess = write_down(path)
     assert guess["meter"] == f"{beats}/4" and guess["bars"] == 16 and guess["key"] == 0
     for bar in ET.fromstring(xml).iter("measure"):
         bass = [n for n in bar.iter("note") if n.findtext("staff") == "2" and n.find("pitch") is not None]
@@ -265,9 +291,10 @@ def test_sheet_music_follows_a_drifting_tempo(tmp_path, beats):
 
 def test_every_bar_of_sheet_music_adds_up(tmp_path):
     """However wild the playing, each staff of each bar holds exactly its time, in lengths that exist."""
+    jobs = []
     for seed in range(40):
         rnd = random.Random(seed)
-        r, t, events = Recorder(tmp_path, idle=10, min_notes=1), 0.0, []
+        r, t, events = Recorder(tmp_path / str(seed), idle=10, min_notes=1), 0.0, []
         for _ in range(rnd.choice([1, 2, 3, 5, 60])):
             n = rnd.randint(30, 95)
             events += [(t, 1, on(n)), (t + rnd.uniform(.03, 3), 0, off(n))]
@@ -275,14 +302,17 @@ def test_every_bar_of_sheet_music_adds_up(tmp_path):
         for at, _, m in sorted(events, key=lambda e: e[:2]):
             r.feed(at, m)
         path = r.close()
-        for fix in ({}, {"meter": "3/4", "shift": 2}, {"meter": "6/8", "shift": 1}, {"meter": "12/8"}, {"speed": 2}, {"speed": .5, "shift": 1}):
-            xml, guess = sheet.make(path, **fix)
-            for bar in ET.fromstring(xml).iter("measure"):
-                if bar.find("attributes/time") is not None:
-                    size = int(bar.findtext("attributes/time/beats")) * (12 if bar.findtext("attributes/time/beat-type") == "4" else 4)
-                for staff in ("1", "2"):
-                    notes = [n for n in bar.iter("note") if n.findtext("staff") == staff and n.find("chord") is None]
-                    assert sum(int(n.findtext("duration")) for n in notes) == size, (seed, fix)
+        jobs += [(path, fix) for fix in ({}, {"meter": "3/4", "shift": 2}, {"meter": "6/8", "shift": 1}, {"meter": "12/8"},
+                                         {"speed": 2}, {"speed": .5, "shift": 1})]
+    for (path, fix), got in zip(jobs, write_down_all(jobs)):
+        assert not isinstance(got, str), (path, fix, got)
+        xml, guess = got
+        for bar in ET.fromstring(xml).iter("measure"):
+            if bar.find("attributes/time") is not None:
+                size = int(bar.findtext("attributes/time/beats")) * (12 if bar.findtext("attributes/time/beat-type") == "4" else 4)
+            for staff in ("1", "2"):
+                notes = [n for n in bar.iter("note") if n.findtext("staff") == staff and n.find("chord") is None]
+                assert sum(int(n.findtext("duration")) for n in notes) == size, (path, fix)
 
 
 @pytest.mark.parametrize("eighth", [.18, .26])
@@ -297,14 +327,14 @@ def test_sheet_music_hears_six_eight(tmp_path, eighth):
     for at, _, m in sorted(events, key=lambda e: e[:2]):
         r.feed(at, m)
     path = r.close()
-    xml, guess = sheet.make(path)
+    xml, guess = write_down(path)
     assert guess["meter"] == "6/8" and guess["bars"] == 16
     bars = list(ET.fromstring(xml).iter("measure"))
     assert bars[0].findtext("attributes/time/beats") == "6" and bars[0].findtext("attributes/time/beat-type") == "8"
     for bar in bars:
         bass = [n for n in bar.iter("note") if n.findtext("staff") == "2" and n.find("pitch") is not None]
         assert int(bass[0].findtext("pitch/octave")) < 4    # bass on beat 1
-    xml, guess = sheet.make(path, meter="3/4")
+    xml, guess = write_down(path, meter="3/4")
     assert guess["meter"] == "3/4" and guess["bars"] == 16
 
 
@@ -315,33 +345,113 @@ def test_sheet_music_marks_sharps_flats_and_naturals(tmp_path):
         for n in (66, 65, 67, 64) if b % 2 else (60, 64, 67, 72):
             r.feed(t, on(n)); r.feed(t, on(48)); r.feed(t + .45, off(n)); r.feed(t + .45, off(48))
             t += .5
-    xml, guess = sheet.make(r.close(), meter="4/4")
+    xml, guess = write_down(r.close(), meter="4/4")
     assert guess["key"] == 0
     marks = [(n.findtext("pitch/step"), n.findtext("pitch/alter"), n.findtext("accidental"))
              for n in ET.fromstring(xml).iter("note") if n.findtext("staff") == "1" and n.find("pitch") is not None]
     assert [m for m in marks if m[0] == "F"] == [("F", "1", "sharp"), ("F", None, "natural")] * 4
 
 
+def hands(notes):
+    """Which hand docs/sheet.js gives each note of [(start, end, pitch, velocity, hand)]: a list of "L" or "R", in order."""
+    return node("""
+        const Sheet = require('./sheet.js');
+        const notes = data.map(([start, end, pitch, velocity], i) => ({start, end, pitch, velocity, i}));
+        const cs = Sheet.chords(notes), out = [];
+        Sheet.splitHands(cs);
+        for (const c of cs) for (const n of c.notes) out[n.i] = n.pitch >= c.split ? 'R' : 'L';
+        console.log(JSON.stringify(out));""", notes)
+
+
 def test_hands_follow_their_own_part_of_the_keyboard():
     """A left hand rolling up from the bass to middle C, just under a right-hand tune with chords that comes down to D:
     every note goes to the hand that played it. And a tune alone stays in the right hand."""
-    rnd, notes, played, t = random.Random(4), [], {}, 0.0
+    rnd, notes, t = random.Random(4), [], 0.0
     for bar in range(24):
         root = 36 + rnd.choice([0, 3, 5])
         for k, p in enumerate([root, root + 7, root + 12, root + 16, root + 19, root + 16, root + 12, root + 7]):  # up to C4
-            n = sheet.Note(t + k * .25, t + k * .25 + .3, p, 60)
-            notes.append(n); played[id(n)] = "L"
+            notes.append((t + k * .25, t + k * .25 + .3, p, 60, "L"))
         for k in range(4):
             top = 69 + rnd.randint(0, 10)
             for p in ([top, top - 4, top - 7] if k % 2 == 0 else [top]):
-                n = sheet.Note(t + k * .5 + .01, t + k * .5 + .45, p, 75)
-                notes.append(n); played[id(n)] = "R"
+                notes.append((t + k * .5 + .01, t + k * .5 + .45, p, 75, "R"))
         t += 2
-    cs = sheet.chords(sorted(notes, key=lambda n: n.start))
-    sheet.split_hands(cs)
-    wrong = sum((n.pitch >= c.split) != (played[id(n)] == "R") for c in cs for n in c.notes)
-    assert wrong == 0
-    tune = [sheet.Note(i * .4, i * .4 + .35, p, 70) for i, p in enumerate([62, 64, 65, 67, 69, 67, 65, 64, 62])]
-    cs = sheet.chords(tune)
-    sheet.split_hands(cs)
-    assert all(n.pitch >= c.split for c in cs for n in c.notes)
+    notes.sort(key=lambda n: n[0])
+    assert hands(notes) == [n[4] for n in notes]
+    tune = [(i * .4, i * .4 + .35, p, 70, "R") for i, p in enumerate([62, 64, 65, 67, 69, 67, 65, 64, 62])]
+    assert hands(tune) == ["R"] * len(tune)
+
+
+def messages(data):
+    """The musical messages of a MIDI file, with their times in ticks from the start."""
+    out, t = [], 0
+    for m in mido.MidiFile(file=io.BytesIO(bytes(data))).tracks[0]:
+        t += m.time
+        if not m.is_meta:
+            out.append((t, *m.bytes()))
+    return out
+
+
+def test_browser_records_like_the_mac(tmp_path):
+    """The website's recorder (docs/recorder.js) cuts and saves recordings as the Mac does, pedal and stuck keys included."""
+    rnd, t, played = random.Random(7), 1000.0, []
+    for k in range(120):
+        n = rnd.randint(40, 90)
+        played += [(t, on(n, rnd.randint(20, 120))), (t + rnd.uniform(.05, 2), off(n))]
+        if k % 30 == 5:
+            played += [(t, ped(127)), (t + 3, ped(0))]
+        t += rnd.choice([.1, .2, .5, 12])  # 12: a pause long enough to end a recording
+    played += [(t, ped(100)), (t + .1, on(60))]  # the last one ends with the pedal down and a key held
+    played.sort(key=lambda e: e[0])
+    mac, saved, clock = Recorder(tmp_path, idle=10, min_notes=3), [], 1000.0
+    for at, m in played:
+        while clock < at:
+            if p := mac.tick(clock):
+                saved.append(p.read_bytes())  # now: these fake recordings all start in the same second, so share a name
+            clock += 1
+        mac.feed(at, m)
+    for later in range(80):
+        if p := mac.tick(clock + later):
+            saved.append(p.read_bytes())
+    web = node("""
+        globalThis.Midi = require('./midi.js');
+        const {Sessions} = require('./recorder.js'), s = new Sessions(), out = [];
+        let clock = 1000;
+        const keep = done => { if (done) out.push({entry: done.entry, midi: [...done.midi]}); };
+        for (const [at, message] of data) {
+          for (; clock < at; clock += 1) keep(s.tick(clock));
+          s.feed(at, message);
+        }
+        for (let later = 0; later < 80; later++) keep(s.tick(clock + later));
+        console.log(JSON.stringify(out));""", [[at, m.bytes()] for at, m in played])
+    assert len(saved) == len(web) > 3
+    rows = [json.loads(x) for x in (tmp_path / "sessions.jsonl").read_text().splitlines()]
+    for midi, row, w in zip(saved, rows, web):
+        assert messages(w["midi"]) == messages(midi)
+        assert (w["entry"]["duration_s"], w["entry"]["notes"]) == (row["duration_s"], row["notes"])
+    assert web[-1]["entry"]["duration_s"] > 15  # the held chord was given time to ring
+
+
+def unpack(link):
+    body = link[2:]
+    return zlib.decompress(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+
+
+def test_browser_links_hold_the_same_clip_as_the_mac(tmp_path):
+    """A link made in the browser (docs/midi.js) has the same part of the recording as one made on the Mac."""
+    rnd, r, t = random.Random(3), Recorder(tmp_path, idle=10, min_notes=1), 0.0
+    for k in range(200):
+        n = rnd.randint(40, 90)
+        r.feed(t, on(n)); r.feed(t + rnd.uniform(.05, 3), off(n))
+        if k % 40 == 3:
+            r.feed(t, ped(127)); r.feed(t + 2, ped(0))
+        t += rnd.choice([.05, .2, .4])
+    path = r.close()
+    spans = [(0, 9999), (3.3, 10), (12.25, 30.5), (39, 41)]
+    web = node("""
+        const Midi = require('./midi.js'), fs = require('fs');
+        Promise.all(data.spans.map(([a, b]) => Midi.pack(fs.readFileSync(data.file), a, b))).then(x => console.log(JSON.stringify(x)));""",
+               {"file": str(path), "spans": spans})
+    for (a, b), link in zip(spans, web):
+        assert link.startswith("1.")
+        assert messages(unpack(link)) == messages(unpack(pack(path, a, b)))

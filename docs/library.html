@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="apple-mobile-web-app-title" content="Jamcorder">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>">
-<link rel="stylesheet" href="style.css?8">
+<link rel="stylesheet" href="style.css?10">
 <style>
 header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px 40px; }
 .stats { display: flex; gap: 32px; }
@@ -39,20 +39,27 @@ h2 { margin: 30px 0 4px; padding-bottom: 8px; font-size: 15px; font-weight: 600;
 .sheet .paper { cursor: pointer; }
 .sheet .paper rect.now { fill: var(--accent); opacity: .25; pointer-events: none; }
 #empty { padding: 60px 0; text-align: center; }
+.keys { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 24px; }
+.keys .listening::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #3a3; }
+#kept { margin-top: 28px; font-size: 13px; }
 @media (max-width: 560px) { .days { width: 100%; justify-content: space-between; } .bar input { flex: 1; width: auto; font-size: 16px; } }
 </style></head><body>
 <main>
 <header><div class="stats" id="stats"></div><div class="days" id="days"></div></header>
+<div class="keys" id="keys" role="status" hidden><span></span> <button class="primary" hidden>Connect keyboard</button></div>
 <div class="bar"><input id="filter" type="search" placeholder="Find a day" aria-label="Find a day">
 <button id="phone" hidden>Copy phone link</button></div>
 <section class="clip" id="now" aria-label="Recording now" hidden><div class="row"><span class="live">Recording</span>
   <span class="about" id="count"></span><span class="time" id="clock"></span></div><canvas></canvas></section>
 <div id="list"></div>
 <p id="empty" class="soft" hidden></p>
+<p id="kept" class="soft" hidden>These recordings are kept in this browser only. Download any you want to keep for good.</p>
 </main>
 <script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js"></script>
-<script src="piano.js?8"></script>
-<script src="clip.js?8"></script>
-<script src="live.js?8"></script>
-<script src="library.js?8"></script>
+<script src="piano.js?10"></script>
+<script src="clip.js?10"></script>
+<script src="live.js?10"></script>
+<script src="midi.js?10"></script>
+<script src="recorder.js?10"></script>
+<script src="library.js?10"></script>
 </body></html>

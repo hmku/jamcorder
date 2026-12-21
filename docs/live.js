@@ -1,4 +1,5 @@
-// The recording being made right now: notes scroll by as they're played. Only on the Mac that records.
+// The recording being made right now: notes scroll by as they're played. On the Mac they come from the recorder; on the
+// website, straight from the keyboard (recorder.js).
 const Live = (() => {
   const WINDOW = 20;  // seconds in view
   const el = document.getElementById('now'), canvas = el.querySelector('canvas');
@@ -86,5 +87,18 @@ const Live = (() => {
       listen();
       draw();
     },
+    /** For recording in this browser: `zero` is when it started, on the clock of performance.now(), in seconds. */
+    begin(zero) {
+      on = true;
+      offset = zero;
+      reset();
+      el.hidden = false;
+      draw();
+    },
+    hear(t, what, value) {
+      hear([t, what, value]);
+      if (count % 50 === 0) notes = notes.filter(n => n.end === null || n.end > t - WINDOW - 1);
+    },
+    end() { on = false; el.hidden = true; },
   };
 })();

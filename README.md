@@ -3,6 +3,9 @@
 One Mac app for playing a MIDI keyboard. Everything you play is recorded, with nothing to press, and you can play
 through any piano plug-in you own without opening a DAW.
 
+No Mac, or just want to try it? **[hmku.github.io/jamcorder](https://hmku.github.io/jamcorder/)** records a keyboard in
+the browser. See [the website](#the-website) below.
+
 ## Install (once)
 ```bash
 git clone https://github.com/hmku/jamcorder ~/jamcorder && cd ~/jamcorder && ./install.sh
@@ -43,7 +46,8 @@ playing, so steady playing comes out best. It tells beats split in two (2/4, 3/4
 12/8). If the guess is off, pick another time signature, move the bar lines, or use fewer or more beats. While a recording
 plays, a bar moves along the music; click the music to play from that spot.
 **Download score** saves a MusicXML file, which [MuseScore](https://musescore.org) (free) can open, edit and print. Drawing the
-page needs the internet. The guessing is in `sheet.py`.
+page needs the internet. The guessing is in `docs/sheet.js`, which runs in the page, so it works the same in the app, on
+the website and on your phone page.
 
 ## How recordings are cut
 - Starts on the first note (pedal or clock messages alone don't start one).
@@ -71,6 +75,18 @@ anyone who has that address or finds the repo. **Copy phone link** in Jamcorder 
 
 In the Mac app, recordings play through the piano plug-in you chose. In a browser or on a phone they use a built-in piano sound.
 
+## The website
+[hmku.github.io/jamcorder](https://hmku.github.io/jamcorder/) is the same page without the Mac app: plug a keyboard into
+any computer, open it in Chrome or Edge (or Chrome on Android), click **Connect keyboard** and play. It records the
+same way, with the same live view, sheet music, sharing and downloads. The differences:
+- It only records while the page is open (it can be in a background tab). If the tab closes mid-piece, what you played so
+  far is saved the next time you open it. Only one tab records at a time.
+- Recordings stay in that browser, on that computer. **Download** any you want to keep: clearing the browser's data
+  deletes them.
+- You hear your keyboard's own sound, not a plug-in. Playback uses the built-in piano.
+- Shared links have the whole clip inside, so they're long.
+- iPhones and iPads can't record a keyboard from a web page. They can play, share and show sheet music.
+
 ## Troubleshooting
 ```bash
 ~/.jamcorder/venv/bin/python ~/.jamcorder/jamcorder.py devices   # MIDI inputs it can see
@@ -79,5 +95,7 @@ tail ~/jamcorder-recordings/jamcorder.log                       # a "saved" line
 Uninstall: `./install.sh uninstall` (recordings are kept).
 
 ## Development
-`pip install mido python-rtmidi pytest && pytest -q`. The app is `app/Jamcorder.swift`; it runs `jamcorder.py app` for
-recording and the page.
+`pip install mido python-rtmidi pytest && pytest -q` (the tests also need [Node](https://nodejs.org), to run the page's
+own code). The app is `app/Jamcorder.swift`; it runs `jamcorder.py app` for recording and the page. The page is `docs/`,
+which GitHub Pages also serves as the website: `library.html` works out where it is (the Mac, `library?NAME`, or the
+website) and `recorder.js` is the website's recorder.

@@ -4,7 +4,7 @@
 <meta property="og:title" content="A piano clip from Jamcorder">
 <meta property="og:description" content="Open to listen.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>">
-<link rel="stylesheet" href="style.css?8">
+<link rel="stylesheet" href="style.css?10">
 <style>
 body { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; }
 main { width: 100%; align-self: center; padding-bottom: 28px; }
@@ -21,10 +21,10 @@ footer { text-align: center; padding: 20px; font-size: 13px; }
   <canvas></canvas>
 </section>
 </main>
-<footer class="soft">Recorded with <a href="https://github.com/hmku/jamcorder">Jamcorder</a></footer>
+<footer class="soft">Recorded with <a href="https://github.com/hmku/jamcorder">Jamcorder</a> · <a href="library">Record your own</a></footer>
 <script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js"></script>
-<script src="piano.js?8"></script>
-<script src="clip.js?8"></script>
+<script src="piano.js?10"></script>
+<script src="clip.js?10"></script>
 <script>
 const MAX = 5e6;  // refuse links that unpack to something absurd
 const bytes = text => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
@@ -46,7 +46,7 @@ async function show() {
   const say = text => { msg.textContent = text; msg.hidden = !text; };
   el.hidden = true;
   let text = location.hash.slice(1);
-  if (!text) return say("Open a clip link to listen.");
+  if (!text) return location.replace("library");  // no clip: the website's own page, to record
   const gist = text.match(/^g\.([\w-]+)$/);
   if (gist) {
     say("Loading…");

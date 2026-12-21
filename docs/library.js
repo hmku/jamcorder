@@ -1,11 +1,16 @@
-// The recordings page. On the Mac that records, it checks for news every few seconds and adds it without disturbing
-// what's playing. On the web (library?USERNAME) it reads that user's public jamcorder-recordings repo on GitHub.
+// The recordings page, in one of three places:
+// - mac: served by Jamcorder on the Mac that records. It checks for news every second and adds it without disturbing
+//   what's playing.
+// - github (library?USERNAME): plays that user's public jamcorder-recordings repo on GitHub.
+// - browser (the website, without a name): records a keyboard plugged into this computer and keeps it in this browser.
 const user = location.search.match(/^\?([\w-]+)$/)?.[1];
-const onMac = !user && !location.hostname.endsWith('github.io');
+const mode = user && user !== 'here' ? 'github' : location.hostname.endsWith('github.io') || user === 'here' ? 'browser' : 'mac';
+const onMac = mode === 'mac';
 const repo = `${user}/jamcorder-recordings`;
+const PLAYER = onMac ? 'https://hmku.github.io/jamcorder/' : new URL('./', location.href).href;  // plays shared clips
 const $ = id => document.getElementById(id);
 const rows = new Map();  // file -> {el, day, search}
-let version = null, busy = false;
+let version = null, busy = false, again = false;
 
 function span(seconds) {
   if (seconds < 60) return `${Math.round(seconds)} sec`;
@@ -27,20 +32,23 @@ const seen = new IntersectionObserver(entries => {
 
 function makeRow(r) {
   const el = document.createElement('section'), start = new Date(r.start);
-  const url = (onMac ? '/files/' : `https://raw.githubusercontent.com/${repo}/HEAD/`) + r.file.split('/').map(encodeURIComponent).join('/');
+  const path = r.file.split('/').map(encodeURIComponent).join('/');
+  const url = {mac: '/files/' + path, github: `https://raw.githubusercontent.com/${repo}/HEAD/${path}`, browser: r.midi && URL.createObjectURL(r.midi)}[mode];
   el.className = 'clip';
   el.innerHTML = `<div class="row">${Clip.html}<span class="title"></span><span class="about"><span></span><span class="extra"></span></span>
-    <span class="time"></span><button class="score">Sheet music</button><button class="open">Share</button><a class="button" download>Download</a><button class="remove">Delete</button></div><canvas></canvas>
+    <span class="time"></span><span class="actions"><button class="score">Sheet music</button><button class="open">Share</button><a class="button" download>Download</a><button class="remove">Delete</button></span></div><canvas></canvas>
     <div class="share" hidden><span class="range"></span><button class="primary copy">Copy link</button>
     <input class="url" readonly aria-label="Link" hidden><button class="del" hidden>Delete link</button><span class="note"></span></div>
     <div class="sheet" hidden></div>`;
   el.querySelector('.title').textContent = start.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
   el.querySelector('.about span').textContent = span(r.duration_s);
   el.querySelector('.extra').textContent = ` · ${r.notes.toLocaleString()} notes`;
-  el.querySelector('a').href = url;
   el.clip = new Clip(el, url);
-  if (onMac) { sharing(el, r); deleting(el, r); writing(el, r); }
-  else for (const b of el.querySelectorAll('.score, .open, a, .remove')) b.remove();  // on the web, you can only listen
+  downloading(el, r, url);
+  sharing(el, r);
+  writing(el, r);
+  if (mode === 'github') el.querySelector('.remove').remove();  // someone else's: only to listen to
+  else deleting(el, r);
   seen.observe(el);
   const words = start.toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
   return {el, day: r.start.slice(0, 10), seconds: r.duration_s, search: `${words} ${start.toLocaleDateString()} ${r.start.slice(0, 10)}`.toLowerCase()};
@@ -59,13 +67,31 @@ async function copy(promise) {
   }
 }
 
+/** Saves the recording as a MIDI file. Browsers only do that for files from the page's own site, so others are fetched first. */
+function downloading(el, r, url) {
+  const a = el.querySelector('a');
+  a.href = url;
+  a.download = r.file.split('/').pop();
+  if (mode !== 'github') return;
+  a.onclick = async e => {
+    if (a.dataset.ready) return;
+    e.preventDefault();
+    await el.clip.load();
+    a.href = URL.createObjectURL(el.clip.file);
+    a.dataset.ready = 1;
+    a.click();
+  };
+}
+
 function deleting(el, r) {
   const button = el.querySelector('.remove'), start = new Date(r.start);
   button.onclick = async () => {
     const when = `${start.toLocaleDateString([], {month: 'long', day: 'numeric'})}, ${start.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`;
-    if (!confirm(`Delete the recording from ${when} (${span(r.duration_s)})? Links to it will stop working. You can’t undo this.`)) return;
+    const links = onMac ? ' Links to it will stop working.' : '';
+    if (!confirm(`Delete the recording from ${when} (${span(r.duration_s)})?${links} You can’t undo this.`)) return;
     el.clip.pause();
     button.disabled = true;
+    if (!onMac) return Recorder.Saved.remove(r.file).catch(() => { button.disabled = false; });
     const res = await fetch('/recordings', {method: 'DELETE', headers: {'X-Jamcorder': '1'}, body: JSON.stringify({file: r.file})})
       .catch(() => null);
     if (res?.ok) return update();
@@ -92,8 +118,13 @@ function sharing(el, r) {
   };
   button.onclick = async () => {
     const [a, b] = clip.trim, whole = a === 0 && b === clip.length;
+    const from = +a.toFixed(2), to = whole ? Math.ceil(r.duration_s) : +b.toFixed(2);
     const make = (async () => {
-      const res = await call('POST', {file: r.file, from: +a.toFixed(2), to: whole ? Math.ceil(r.duration_s) : +b.toFixed(2)});
+      if (!onMac) {  // the whole clip goes in the link: no account needed, but it's long
+        const link = PLAYER + '#' + await Midi.pack(new Uint8Array(await clip.file.arrayBuffer()), from, to);
+        return {link, note: link.length > 2000 ? 'The whole clip is in this link, so it’s long. Some apps cut long links off: if it doesn’t open, share a shorter part.' : ''};
+      }
+      const res = await call('POST', {file: r.file, from, to});
       if (!res.ok) throw new Error(await res.text());
       return res.json();
     })();
@@ -118,6 +149,24 @@ function sharing(el, r) {
     if (res.ok) reset('Link deleted. It can take a few minutes to stop working everywhere.');
     else note.textContent = await res.text();
   };
+}
+
+/** Writes the sheet music in the background (sheet.js), so playing doesn't stutter while it thinks. */
+let writer = null, jobs = 0;
+const waiting = new Map();
+function writeDown(midi, title, fix) {
+  if (!writer) {
+    writer = new Worker('sheet.js?10');
+    writer.onmessage = e => { waiting.get(e.data.id)?.(e.data); waiting.delete(e.data.id); };
+    writer.onerror = () => {  // it ran out of memory, or couldn't load
+      for (const done of waiting.values()) done({error: 'Couldn’t write this one down.'});
+      waiting.clear();
+      writer.terminate();
+      writer = null;
+    };
+  }
+  const id = ++jobs;
+  return new Promise(done => { waiting.set(id, done); writer.postMessage({id, midi, title, ...fix}, [midi]); });
 }
 
 /** Loads the program that draws sheet music, the first time it's needed. */
@@ -211,16 +260,25 @@ function following(paper, clip, timing) {
 function writing(el, r) {
   const panel = el.querySelector('.sheet'), q = s => panel.querySelector(s);
   let fix = {meter: 0, shift: 0, speed: 1}, score = null, turn = 0;
+  const start = new Date(r.start);
+  const title = `${start.toLocaleDateString([], {month: 'long', day: 'numeric', year: 'numeric'})}, ${start.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`;
   const draw = async () => {
-    const mine = ++turn, info = q('.info');
+    const mine = ++turn, info = q('.info'), save = q('.save');
     info.textContent = 'Writing it down…';
-    q('.save').href = '/sheet?' + new URLSearchParams({file: r.file, ...fix, download: 1});
+    save.hidden = true;
     try {
-      const [tool, res] = await Promise.all([loadEngraver(), fetch('/sheet?' + new URLSearchParams({file: r.file, ...fix}))]);
-      if (!res.ok) throw new Error(await res.text());
-      const got = await res.json();
+      const engraving = loadEngraver();
+      engraving.catch(() => {});  // reported below
+      await el.clip.load();
+      const got = await writeDown(await el.clip.file.arrayBuffer(), title, fix);
+      if (got.error) throw new Error(got.error);
+      const tool = await engraving;
       if (mine !== turn) return;
       score = got;
+      URL.revokeObjectURL(save.href);
+      save.href = URL.createObjectURL(new Blob([got.xml], {type: 'application/vnd.recordare.musicxml+xml'}));
+      save.download = r.file.split('/').pop().replace(/\.mid$/, '.musicxml');
+      save.hidden = false;
       tool.setOptions({scale: 40, pageWidth: Math.max(1000, panel.clientWidth * 2.5), adjustPageHeight: true, pageHeight: 60000, breaks: 'auto',
         header: 'none', footer: 'none', pageMarginLeft: 60, pageMarginRight: 60, pageMarginTop: 60, pageMarginBottom: 60, svgViewBox: true});
       if (!tool.loadData(got.xml)) throw new Error('Couldn’t draw this one.');
@@ -288,7 +346,9 @@ function showList() {
   if (focus?.isConnected) focus.focus({preventScroll: true});
   $('empty').hidden = out.length > 0;
   $('empty').textContent = rows.size ? 'No recordings match that day.'
+    : mode === 'browser' ? 'Nothing recorded in this browser yet.'
     : 'Nothing recorded yet. Play something, and it shows up here about 10 seconds after you stop.';
+  $('kept').hidden = mode !== 'browser' || !rows.size;
 }
 
 async function onWeb() {
@@ -303,8 +363,39 @@ async function onWeb() {
   return {version: text, rows: text.split('\n').filter(Boolean).map(JSON.parse).sort((a, b) => a.start < b.start ? 1 : -1)};
 }
 
+async function inBrowser() {
+  const all = await Recorder.Saved.all();
+  const today = new Date().toDateString();  // so "Today" moves on at midnight
+  return {version: today + all.map(r => r.file).join(), rows: all.sort((a, b) => a.start < b.start ? 1 : -1)};
+}
+
+/** What the keyboard is doing, on the website. */
+function keyboard() {
+  const box = $('keys'), text = box.querySelector('span'), button = box.querySelector('button');
+  box.hidden = false;
+  const iPhone = /iPhone|iPad/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
+  const words = {
+    unsupported: iPhone ? 'iPhones and iPads can’t record a keyboard from a web page. You can still play and share what’s here.'
+      : 'To record your keyboard, open this page in Chrome or Edge. This browser can still play and share what’s here.',
+    ask: 'Plug in a keyboard, then:',
+    denied: 'This page isn’t allowed to use your keyboard. Allow MIDI in the site settings (left of the address), then reload.',
+    none: 'No keyboard found. Plug one in over USB and it’ll be picked up.',
+    busy: 'Recording in another Jamcorder tab.',
+    listening: names => `Listening to ${names}. Play anything: it’s saved here 10 seconds after you stop.`,
+  };
+  Recorder.onStatus((state, names) => {
+    const w = words[state];
+    text.textContent = typeof w === 'function' ? w(names) : w;
+    text.className = state === 'listening' ? 'listening' : 'soft';
+    button.hidden = state !== 'ask';
+  });
+  button.onclick = () => Recorder.connect(true);
+  Recorder.Saved.onChange(update);
+  Recorder.connect();
+}
+
 async function update() {
-  if (busy) return;
+  if (busy) { again = true; return; }
   busy = true;
   try {
     let d;
@@ -312,10 +403,7 @@ async function update() {
       const now = await (await fetch('/status')).json();
       Live.show(now.recording);
       if (now.version !== version) d = await (await fetch('/recordings')).json();
-    } else {
-      if (!user) throw new Error('Add a GitHub username to the address, like library?hmku');
-      d = await onWeb();
-    }
+    } else d = mode === 'browser' ? await inBrowser() : await onWeb();
     if (d && d.version !== version) {
       const old = new Map(rows);
       rows.clear();
@@ -332,10 +420,14 @@ async function update() {
     }
   } catch (e) {  // on the Mac, Jamcorder is restarting: try again next time
     if (!onMac && !rows.size) { $('empty').hidden = false; $('empty').textContent = e.message; }
-  } finally { busy = false; }
+  } finally {
+    busy = false;
+    if (again) { again = false; update(); }
+  }
 }
 
-if (user) document.title = `${user}’s piano recordings`;
+if (mode === 'github') document.title = `${user}’s piano recordings`;
+if (mode === 'browser') keyboard();
 $('filter').oninput = showList;
 if (onMac) setInterval(update, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) update(); });

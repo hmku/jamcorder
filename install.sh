@@ -49,7 +49,8 @@ if [[ -d "$BUILD/Jamcorder.app" ]]; then
   rm -rf "$APP"
   mv "$BUILD/Jamcorder.app" "$APP"
 fi
-cp "$HERE/jamcorder.py" "$HERE/sheet.py" "$FILES/"
+cp "$HERE/jamcorder.py" "$FILES/"
+rm -f "$FILES/sheet.py"  # sheet music is written in the page now (docs/sheet.js)
 rm -rf "$FILES/docs"
 cp -R "$HERE/docs" "$FILES/docs"
 eval "options=(${RECORD_ARGS:-})"  # keeps quoted values like --device "Digital Piano" together

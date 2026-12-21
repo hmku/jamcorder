@@ -38,10 +38,13 @@ button.primary:hover { background: var(--accent); color: #fff; filter: brightnes
 .clip.loading .play svg { animation: wait 1s ease-in-out infinite alternate; }
 @keyframes wait { to { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+.clip .actions { display: flex; flex-wrap: wrap; white-space: nowrap; }
 .clip canvas { display: block; width: 100%; height: 84px; margin-top: 10px; border-radius: 8px; background: var(--fill); cursor: pointer; touch-action: pan-y; }
 .clip.trimming canvas { cursor: ew-resize; }
 @media (max-width: 560px) {
   main { padding: 20px 16px 60px; }
   .clip .play { width: 44px; height: 44px; }
   .clip .about .extra { display: none; }
+  .clip .row { flex-wrap: wrap; row-gap: 4px; }
+  .clip .actions { flex-basis: 100%; margin-left: -10px; }  /* their own line, lined up with the play button */
 }
