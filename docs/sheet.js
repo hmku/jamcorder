@@ -411,6 +411,45 @@ const Sheet = (() => {
     return sharps > 6 ? sharps - 12 : sharps;
   }
 
+  const CHANGE = 1.5;  // how much better a new key must fit, in bars' worth of wrong notes, to be worth changing to
+
+  /** The key signature of each bar. It changes only where the notes keep fitting another key better, so a borrowed chord
+   *  or two stays an accidental. `bars` is each bar's notes. */
+  function findKeys(bars) {
+    const keys = range(0, 24).map(k => {  // 12 major, then the minor ones that share their signatures
+      const minor = k >= 12, tonic = (k % 12 + (minor ? 9 : 0)) % 12, profile = minor ? MINOR : MAJOR;
+      const scale = new Set(minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]);
+      return range(0, 12).map(p => {  // what a note costs: 1 if it's not in the key, less for a minor key's raised 6th and 7th
+        const step = mod(p - tonic, 12);
+        return (scale.has(step) ? 0 : minor && step === 11 ? .3 : minor && step === 9 ? .6 : 1) + .05 * (6.35 - profile[step]);
+      });
+    });
+    const costs = bars.map(notes => {
+      const heard = Array(12).fill(0);
+      for (const n of notes) heard[n.pitch % 12] += Math.min(1.5, n.end - n.start) + .1;
+      const all = Math.max(2, sum(heard));  // a nearly empty bar says little
+      return keys.map(cost => sum(heard.map((x, p) => x * cost[p])) / all);
+    });
+    const move = (a, b) => a === b ? 0 : a % 12 === b % 12 ? .3 : CHANGE;
+    let total = costs[0];
+    const back = [];
+    for (const row of costs.slice(1)) {
+      const from = row.map((_, b) => least(range(0, 24), a => total[a] + move(a, b)));
+      total = row.map((x, b) => x + total[from[b]] + move(from[b], b));
+      back.push(from);
+    }
+    let k = least(range(0, 24), a => total[a]);
+    const path = [k % 12];
+    for (const from of back.reverse()) { k = from[k]; path.unshift(k % 12); }
+    if (path.every(x => x === path[0])) return Array(bars.length).fill(findKey(bars.flat()));
+    let last = 0;
+    return path.map(major => {
+      let key = major * 7 % 12;
+      if (key > 6 || (key === 6 && last < 0)) key -= 12;  // six sharps, or six flats after flats
+      return last = key;
+    });
+  }
+
   /** Note name, sharps or flats on it, and octave, as they'd be written in this key. */
   function spell(pitch, key) {
     const fifths = key - 3 + mod(pitch * 7 - key + 3, 12);  // on the circle of fifths, where C is 0
@@ -565,7 +604,9 @@ const Sheet = (() => {
     while (starts.at(-1) <= last) starts.push(starts.at(-1) + inBar);
     starts = starts.filter(b => b > last || b + inBar > first).map(b => b * Q);
     starts = starts.slice(0, starts.findIndex(b => b > cs.at(-1).at) + 1);
-    const key = findKey(notes), hands = [true, false].map(right => line(cs, beats, right));
+    const barOf = cs.map(c => bisectRight(starts, c.at) - 1);
+    const keys = findKeys(starts.slice(1).map((_, i) => cs.filter((c, j) => barOf[j] === i).flatMap(c => c.notes)));
+    const hands = [true, false].map(right => line(cs, beats, right));
     for (const h of hands) for (const e of h) e.end = Math.min(e.end, starts.at(-1));
     const bpm = round(60 / median(beats.slice(1).map((b, i) => b - beats[i])));
 
@@ -575,7 +616,7 @@ const Sheet = (() => {
       + '<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">'];
     let before = null;
     for (let i = 0; i + 1 < starts.length; i++) {
-      const lo = starts[i], hi = starts[i + 1];
+      const lo = starts[i], hi = starts[i + 1], key = keys[i], newKey = i > 0 && key !== keys[i - 1];
       xml.push(`\n<measure number="${i + 1}">`);
       const time = hi - lo !== before
         ? `<time><beats>${div(hi - lo, Q) * (compound ? 3 : 1)}</beats><beat-type>${compound ? 8 : 4}</beat-type></time>` : '';
@@ -586,16 +627,20 @@ const Sheet = (() => {
           + '<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>'
           + (compound ? '<beat-unit-dot/>' : '') + `<per-minute>${bpm}</per-minute></metronome></direction-type>`
           + `<sound tempo="${compound ? decimal(bpm * 1.5) : bpm}"/></direction>`);
-      } else if (time) xml.push(`<attributes>${time}</attributes>`);
+      } else if (time || newKey) {
+        const sign = newKey ? `<key><cancel>${keys[i - 1]}</cancel><fifths>${key}</fifths></key>` : '';
+        xml.push(`<attributes>${sign}${time}</attributes>`);
+      }
       xml.push(barXml(hands[0], lo, hi, 1, key, compound, starts[0]));
       xml.push(`<backup><duration>${hi - lo}</duration></backup>`);
       xml.push(barXml(hands[1], lo, hi, 2, key, compound, starts[0]));
+      if (i + 2 < starts.length && keys[i + 1] !== key) xml.push('<barline location="right"><bar-style>light-light</bar-style></barline>');
       xml.push('</measure>');
     }
     xml.push('\n</part></score-partwise>\n');
     // To follow along while it plays: when each beat was played, and where bars start, in ticks from the first bar.
     const timing = {beats: beats.map(b => Number(b.toFixed(3))), start: starts[0], bars: starts.map(b => b - starts[0]), per_beat: Q};
-    return {xml: xml.join(''), meter: signature, beats_in_bar: inBar, bpm, key, bars: starts.length - 1, timing};
+    return {xml: xml.join(''), meter: signature, beats_in_bar: inBar, bpm, key: keys[0], keys, bars: starts.length - 1, timing};
   }
 
   /** The same, for a page: a reason in words if it can't be done. */
@@ -608,7 +653,7 @@ const Sheet = (() => {
     }
   }
 
-  return {make, write, read, chords, splitHands, METERS, Problem};
+  return {make, write, read, chords, splitHands, findKeys, METERS, Problem};
 })();
 
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {  // working in the background for a page

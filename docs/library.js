@@ -158,7 +158,7 @@ let writer = null, jobs = 0;
 const waiting = new Map();
 function writeDown(midi, title, fix) {
   if (!writer) {
-    writer = new Worker('sheet.js?11');
+    writer = new Worker('sheet.js?12');
     writer.onmessage = e => { waiting.get(e.data.id)?.(e.data); waiting.delete(e.data.id); };
     writer.onerror = () => {  // it ran out of memory, or couldn't load
       for (const done of waiting.values()) done({error: 'Couldn’t write this one down.'});
@@ -291,7 +291,9 @@ function writing(el, r) {
       q('select').value = got.meter;
       q('.half').disabled = fix.speed === .5;
       q('.double').disabled = fix.speed === 2;
-      info.textContent = `A rough guess: ${got.meter}, about ${got.bpm} beats a minute. Click the music to play from there.`;
+      const changes = got.keys.flatMap((k, i) => i && k !== got.keys[i - 1] ? [i + 1] : []);
+      const moves = changes.length ? `, changing key at bar ${changes.join(', ').replace(/, (\d+)$/, ' and $1')}` : '';
+      info.textContent = `A rough guess: ${got.meter}, about ${got.bpm} beats a minute${moves}. Click the music to play from there.`;
     } catch (e) { if (mine === turn) info.textContent = e.message; }
   };
   el.querySelector('.score').onclick = () => {

@@ -455,3 +455,25 @@ def test_browser_links_hold_the_same_clip_as_the_mac(tmp_path):
     for (a, b), link in zip(spans, web):
         assert link.startswith("1.")
         assert messages(unpack(link)) == messages(unpack(pack(path, a, b)))
+
+
+def test_sheet_music_changes_key(tmp_path):
+    def play(tonics, borrow=False):  # each: four bars of I IV V I, a chord on each beat
+        r = Recorder(tmp_path / str(len(list(tmp_path.iterdir()))), min_notes=1)
+        t = 0
+        for i, tonic in enumerate(tonics):
+            for bar, root in enumerate((0, 5, 7, 0)):
+                third = 3 if borrow and i == 1 and bar == 1 else 4  # one minor chord, borrowed from another key
+                for beat in range(4):
+                    pitches = [36 + tonic + root] * (beat == 0) + [60 + tonic + root + x for x in ((0, third, 7), (third,), (7,), (12, third))[beat]]
+                    for on in (True, False):
+                        for p in pitches:
+                            r.feed(t + (0 if on else .45), mido.Message("note_on" if on else "note_off", note=p, velocity=90 if beat == 0 else 60))
+                    t += .5
+        return r.close()
+    up, same, back = [got for _, got in write_down_all([(play(x, b), {"meter": "4/4"}) for x, b in
+                                     (((5, 5, 5, 7, 7, 7), False), ((0, 0, 0, 0), True), ((0, 0, 0, 2, 2, 2, 0, 0, 0), False))])]
+    assert up["keys"] == [-1] * 12 + [1] * 12  # F major, then G major
+    assert "<key><cancel>-1</cancel><fifths>1</fifths></key>" in up["xml"] and up["xml"].count("light-light") == 1
+    assert set(same["keys"]) == {0} and same["xml"].count("<fifths>") == 1
+    assert back["keys"] == [0] * 12 + [2] * 12 + [0] * 12
