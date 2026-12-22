@@ -11,8 +11,8 @@ const onMac = mode === 'mac';
 const repo = `${user}/jamcorder-recordings`;
 const PLAYER = onMac ? 'https://jamcorder.harrisonku.com/' : new URL('./', location.href).href;  // plays shared clips
 const $ = id => document.getElementById(id);
-const rows = new Map();  // file -> {el, day, search}
-let version = null, busy = false, again = false;
+const rows = new Map();  // file -> {el, day, seconds, search, star, mark}
+let version = null, web = null, moving = false, busy = false, again = false;
 
 function span(seconds) {
   if (seconds < 60) return `${Math.round(seconds)} sec`;
@@ -37,8 +37,8 @@ function makeRow(r) {
   const path = r.file.split('/').map(encodeURIComponent).join('/');
   const url = {mac: '/files/' + path, github: `https://raw.githubusercontent.com/${repo}/HEAD/${path}`, browser: r.midi && URL.createObjectURL(r.midi)}[mode];
   el.className = 'clip';
-  el.innerHTML = `<div class="row">${Clip.html}<span class="title"></span><span class="about"><span></span><span class="extra"></span></span>
-    <span class="time"></span><span class="actions"><button class="score">Sheet music</button><button class="open">Share</button><a class="button" download>Download</a><button class="remove">Delete</button></span></div><canvas></canvas>
+  el.innerHTML = `<div class="row">${Clip.html}<button class="star" aria-label="Star" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M10 1.9l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/></svg></button><span class="title"></span><span class="about"><span></span><span class="extra"></span></span>
+    <span class="time"></span><span class="actions"><button class="score">Sheet music</button><button class="noting" title="Say what this is">Note</button><button class="open">Share</button><a class="button" download>Download</a><button class="remove">Delete</button></span></div><div class="memo" hidden></div><input class="memo" maxlength="300" aria-label="Note" hidden><canvas></canvas>
     <div class="share" hidden><span class="range"></span><button class="primary copy">Copy link</button>
     <input class="url" readonly aria-label="Link" hidden><button class="del" hidden>Delete link</button><span class="note"></span></div>
     <div class="sheet" hidden></div>`;
@@ -53,7 +53,68 @@ function makeRow(r) {
   else deleting(el, r);
   seen.observe(el);
   const words = start.toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
-  return {el, day: r.start.slice(0, 10), seconds: r.duration_s, search: `${words} ${start.toLocaleDateString()} ${r.start.slice(0, 10)}`.toLowerCase()};
+  const row = {el, day: r.start.slice(0, 10), seconds: r.duration_s};
+  marking(row, r, `${words} ${start.toLocaleDateString()} ${r.start.slice(0, 10)}`);
+  return row;
+}
+
+/** The star and the note. They're kept with the recording, so they show wherever it does. */
+function marking(row, r, words) {
+  const q = s => row.el.querySelector(s), star = q('.star'), add = q('.noting'), memo = q('div.memo'), input = q('input.memo');
+  const theirs = mode === 'github';  // only to look at
+  let now = {};
+  row.mark = ({star: starred = false, note = ''}) => {
+    now = {star: starred, note};
+    row.star = starred;
+    row.search = `${words} ${note}`.toLowerCase();
+    star.setAttribute('aria-pressed', starred);
+    star.title = starred ? 'Starred' : 'Star';
+    star.hidden = theirs && !starred;
+    memo.textContent = note;
+    memo.hidden = !note || !input.hidden;
+    add.hidden = theirs || !!note;
+  };
+  const save = async change => {
+    const before = now;
+    row.mark({...now, ...change});
+    showList();
+    try {
+      if (!onMac) return await Recorder.Saved.mark(r.file, change);
+      const res = await fetch('/recordings', {method: 'POST', headers: {'X-Jamcorder': '1'}, body: JSON.stringify({file: r.file, ...change})});
+      if (!res.ok) throw new Error();
+    } catch {
+      row.mark(before);
+      showList();
+      q('.time').textContent = 'Couldn’t save that. Try again.';
+    }
+  };
+  const edit = () => {
+    input.value = now.note;
+    input.placeholder = web ? 'What is this? Anyone who opens your page can see it' : 'What is this?';
+    input.hidden = false;
+    memo.hidden = add.hidden = true;
+    input.focus();
+  };
+  const done = keep => {
+    if (input.hidden) return;
+    input.hidden = true;
+    const note = input.value.trim().replace(/\s+/g, ' ');
+    if (keep && note !== now.note) save({note});
+    else row.mark(now);
+  };
+  row.mark(r);
+  if (theirs) { star.disabled = true; return; }
+  star.onclick = () => save({star: !now.star});
+  add.onclick = memo.onclick = edit;
+  memo.title = 'Change the note';
+  memo.tabIndex = 0;
+  memo.setAttribute('role', 'button');
+  memo.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); edit(); } };
+  input.onkeydown = e => {
+    if (e.key === 'Escape') done(false);
+    else if (e.key === 'Enter' && !e.isComposing) done(true);
+  };
+  input.onblur = () => { if (!moving) done(true); };  // not when the list is only being put in order again
 }
 
 /** Copies text that isn't ready yet. Browsers only allow copying right after a click, so hand them the promise. */
@@ -158,7 +219,7 @@ let writer = null, jobs = 0;
 const waiting = new Map();
 function writeDown(midi, title, fix) {
   if (!writer) {
-    writer = new Worker('sheet.js?12');
+    writer = new Worker('sheet.js?13');
     writer.onmessage = e => { waiting.get(e.data.id)?.(e.data); waiting.delete(e.data.id); };
     writer.onerror = () => {  // it ran out of memory, or couldn't load
       for (const done of waiting.values()) done({error: 'Couldn’t write this one down.'});
@@ -333,11 +394,15 @@ function showStats() {
   }));
 }
 
+let starredOnly = false;
+
 function showList() {
-  const find = $('filter').value.trim().toLowerCase(), out = [];
+  const find = $('filter').value.trim().toLowerCase(), out = [], button = $('starred');
+  button.hidden = !starredOnly && ![...rows.values()].some(r => r.star);
+  button.setAttribute('aria-pressed', starredOnly);
   let day = null;
   for (const r of rows.values()) {
-    if (!r.search.includes(find)) continue;
+    if (!r.search.includes(find) || (starredOnly && !r.star)) continue;
     if (r.day !== day) {
       const h = document.createElement('h2');
       h.textContent = dayName(day = r.day);
@@ -346,10 +411,12 @@ function showList() {
     out.push(r.el);
   }
   const focus = document.activeElement;
+  moving = true;
   $('list').replaceChildren(...out);
   if (focus?.isConnected) focus.focus({preventScroll: true});
+  moving = false;
   $('empty').hidden = out.length > 0;
-  $('empty').textContent = rows.size ? 'No recordings match that day.'
+  $('empty').textContent = rows.size ? (starredOnly ? 'No starred recordings match.' : 'No recordings match.')
     : mode === 'browser' ? 'Nothing recorded in this browser yet.'
     : 'Nothing recorded yet. Play something, and it shows up here about 10 seconds after you stop.';
   $('kept').hidden = mode !== 'browser' || !rows.size;
@@ -371,7 +438,7 @@ async function onWeb() {
 async function inBrowser() {
   const all = await Recorder.Saved.all();
   const today = new Date().toDateString();  // so "Today" moves on at midnight
-  return {version: today + all.map(r => r.file).join(), rows: all.sort((a, b) => a.start < b.start ? 1 : -1)};
+  return {version: today + JSON.stringify(all.map(r => [r.file, r.star, r.note])), rows: all.sort((a, b) => a.start < b.start ? 1 : -1)};
 }
 
 /** What the keyboard is doing, on the website. */
@@ -411,8 +478,13 @@ async function update() {
     } else d = mode === 'browser' ? await inBrowser() : await onWeb();
     if (d && d.version !== version) {
       const old = new Map(rows);
+      web = d.web;
       rows.clear();
-      for (const r of d.rows) rows.set(r.file, old.get(r.file) || makeRow(r));
+      for (const r of d.rows) {
+        const row = old.get(r.file) || makeRow(r);
+        if (old.has(r.file)) row.mark(r);
+        rows.set(r.file, row);
+      }
       showStats();
       showList();
       $('phone').hidden = !d.web;
@@ -487,6 +559,7 @@ if (mode === 'github') {
 if (mode === 'browser') people();
 if (mode === 'browser') keyboard();
 $('filter').oninput = showList;
+$('starred').onclick = () => { starredOnly = !starredOnly; showList(); };
 if (onMac) setInterval(update, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) update(); });
 update();

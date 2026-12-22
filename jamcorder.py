@@ -473,6 +473,34 @@ def live(seen: int) -> dict:
             "next": seen + len(events), "events": out}
 
 
+def write_index(rows: list[dict]) -> None:
+    """Replaces the index in one step. Hold INDEX_LOCK from before reading the rows."""
+    tmp = HOME / (INDEX + ".tmp")
+    tmp.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    tmp.replace(HOME / INDEX)
+
+
+def mark_recording(name: str, marks: dict) -> None:
+    """Stars a recording ("star": true or false) or sets its note ("note": text, or "" for none)."""
+    new = {}
+    if "star" in marks:
+        new["star"] = marks["star"] is True
+    if "note" in marks:
+        new["note"] = " ".join(str(marks["note"]).split())[:300]
+    with INDEX_LOCK:
+        rows = load_index()
+        row = next((r for r in rows if r["file"] == name), None)
+        if row is None or not new:
+            raise KeyError(name)
+        row.update(new)
+        for k in new:
+            if not row[k]:
+                del row[k]
+        write_index(rows)
+    if LIVE["backup"]:
+        LIVE["backup"].request()
+
+
 def delete_recording(name: str) -> None:
     """Removes a recording and the links to it. A backup's git history still has it."""
     if name not in {r["file"] for r in load_index()}:
@@ -481,9 +509,7 @@ def delete_recording(name: str) -> None:
         if key.split("|")[0] == name:
             SHARED.delete(gist)
     with INDEX_LOCK:
-        tmp = HOME / (INDEX + ".tmp")
-        tmp.write_text("".join(json.dumps(r) + "\n" for r in load_index() if r["file"] != name))
-        tmp.replace(HOME / INDEX)
+        write_index([r for r in load_index() if r["file"] != name])
     (HOME / name).unlink(missing_ok=True)
     log(f"✕ deleted {name}")
     if LIVE["backup"]:
@@ -548,8 +574,9 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             q = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10_000)))
             if self.path == "/recordings":
-                if self.command != "DELETE":
-                    return self.send(405, "Not allowed.")
+                if self.command == "POST":
+                    mark_recording(str(q["file"]), q)
+                    return self.send(200, "Saved.")
                 delete_recording(str(q["file"]))
                 return self.send(200, "Deleted.")
             if self.command == "DELETE":

@@ -477,3 +477,18 @@ def test_sheet_music_changes_key(tmp_path):
     assert "<key><cancel>-1</cancel><fifths>1</fifths></key>" in up["xml"] and up["xml"].count("light-light") == 1
     assert set(same["keys"]) == {0} and same["xml"].count("<fifths>") == 1
     assert back["keys"] == [0] * 12 + [2] * 12 + [0] * 12
+
+
+def test_stars_and_notes_are_kept_with_the_recording(monkeypatch, tmp_path):
+    rows = [{"file": f"{n}.mid", "start": "2026-12-19T20:00:00", "duration_s": 3, "notes": 2} for n in "ab"]
+    (tmp_path / jamcorder.INDEX).write_text("".join(json.dumps(r) + "\n" for r in rows))
+    monkeypatch.setattr(jamcorder, "HOME", tmp_path)
+    jamcorder.mark_recording("a.mid", {"file": "b.mid", "star": True, "notes": 99})  # nothing else can be changed
+    jamcorder.mark_recording("a.mid", {"note": "  slow \n waltz’s end "})
+    assert jamcorder.load_index() == [{**rows[0], "star": True, "note": "slow waltz’s end"}, rows[1]]
+    jamcorder.mark_recording("a.mid", {"star": False})
+    jamcorder.mark_recording("a.mid", {"note": ""})
+    assert jamcorder.load_index() == rows
+    for name, marks in (("c.mid", {"star": True}), ("a.mid", {})):
+        with pytest.raises(KeyError):
+            jamcorder.mark_recording(name, marks)

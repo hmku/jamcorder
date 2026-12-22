@@ -49,6 +49,11 @@ plays, a bar moves along the music; click the music to play from that spot.
 page needs the internet. The guessing is in `docs/sheet.js`, which runs in the page, so it works the same in the app, on
 the website and on your phone page.
 
+## Stars and notes
+Click the star next to a recording to keep track of it, or **Note** to say what it is. **Starred** shows only those, and
+the search box finds words in notes as well as days. They're saved with the recording's line in `sessions.jsonl`, so if your
+backup is public, anyone who opens your page can see them (and only you can change them, on the Mac).
+
 ## How recordings are cut
 - Starts on the first note (pedal or clock messages alone don't start one).
 - Ends after 10 s of silence with no keys held and the sustain pedal up (forced after 60 s, for missed note-offs).

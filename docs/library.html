@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="apple-mobile-web-app-title" content="Jamcorder">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>">
-<link rel="stylesheet" href="style.css?12">
+<link rel="stylesheet" href="style.css?13">
 <style>
 header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px 40px; }
 .stats { display: flex; gap: 32px; }
@@ -16,7 +16,10 @@ header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content:
 .days .none i { background: var(--line); }
 .days .today { color: var(--text); font-weight: 600; }
 .days .today:not(.none) i { background: var(--accent); }
-.bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 28px; min-height: 32px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 28px; min-height: 32px; }
+.bar .gap { flex: 1; }
+#starred { white-space: nowrap; }
+#starred[aria-pressed=true] { background: var(--accent); color: var(--bg); }
 .bar input { width: 250px; padding: 5px 10px; border: 0; border-radius: 6px; background: var(--fill); }
 #now { margin-top: 20px; }
 #now canvas { height: 150px; cursor: default; }
@@ -38,6 +41,14 @@ h2 { margin: 30px 0 4px; padding-bottom: 8px; font-size: 15px; font-weight: 600;
 .sheet .paper svg { display: block; width: 100%; height: auto; }
 .sheet .paper { cursor: pointer; }
 .sheet .paper rect.now { fill: var(--accent); opacity: .25; pointer-events: none; }
+.clip .star { flex: none; padding: 5px; margin: 0 -6px 0 -4px; line-height: 0; }
+.clip .star svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+.clip .star[aria-pressed=true] { color: var(--accent); opacity: 1; }
+.clip .star[aria-pressed=true] svg { fill: currentColor; }
+.clip .memo { width: 100%; margin-top: 6px; padding: 5px 10px; border: 0; border-radius: 6px; overflow-wrap: anywhere; }
+.clip div.memo { margin-left: -10px; }
+.clip div.memo[role=button] { width: fit-content; max-width: 100%; cursor: text; }
+.clip div.memo[role=button]:hover, .clip input.memo { background: var(--fill); }
 #empty { padding: 60px 0; text-align: center; }
 .keys { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 24px; }
 .keys .listening::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #3a3; }
@@ -53,13 +64,14 @@ h2 { margin: 30px 0 4px; padding-bottom: 8px; font-size: 15px; font-weight: 600;
 #people form { display: flex; gap: 8px; margin-top: 12px; }
 #people input { width: 220px; padding: 5px 10px; border: 0; border-radius: 6px; background: var(--fill); }
 #people form button { background: var(--fill); color: var(--text); }
-@media (max-width: 560px) { #people input { flex: 1; width: auto; font-size: 16px; } .days { width: 100%; justify-content: space-between; } .bar input { flex: 1; width: auto; font-size: 16px; } }
+@media (max-width: 560px) { #people input { flex: 1; width: auto; font-size: 16px; } .clip input.memo { font-size: 16px; } .clip .star { padding: 11px 8px; } .days { width: 100%; justify-content: space-between; } .bar input { flex: 1; width: auto; font-size: 16px; } }
 </style></head><body>
 <main>
 <nav id="whose" hidden><a href="library">Jamcorder</a> <span class="soft">/</span> <b></b></nav>
 <header><div class="stats" id="stats"></div><div class="days" id="days"></div></header>
 <div class="keys" id="keys" role="status" hidden><span></span> <button class="primary" hidden>Connect keyboard</button></div>
-<div class="bar"><input id="filter" type="search" placeholder="Find a day" aria-label="Find a day">
+<div class="bar"><input id="filter" type="search" placeholder="Find a day or note" aria-label="Find a day or note">
+<button id="starred" aria-pressed="false" hidden>★ Starred</button><span class="gap"></span>
 <button id="phone" hidden>Copy phone link</button></div>
 <section class="clip" id="now" aria-label="Recording now" hidden><div class="row"><span class="live">Recording</span>
   <span class="about" id="count"></span><span class="time" id="clock"></span></div><canvas></canvas></section>
@@ -72,10 +84,10 @@ h2 { margin: 30px 0 4px; padding-bottom: 8px; font-size: 15px; font-weight: 600;
   <form><input name="name" placeholder="Someone’s GitHub name" aria-label="Someone’s GitHub name" autocapitalize="off" autocorrect="off" spellcheck="false"> <button>Open</button></form></section>
 </main>
 <script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js"></script>
-<script src="piano.js?12"></script>
-<script src="clip.js?12"></script>
-<script src="live.js?12"></script>
-<script src="midi.js?12"></script>
-<script src="recorder.js?12"></script>
-<script src="library.js?12"></script>
+<script src="piano.js?13"></script>
+<script src="clip.js?13"></script>
+<script src="live.js?13"></script>
+<script src="midi.js?13"></script>
+<script src="recorder.js?13"></script>
+<script src="library.js?13"></script>
 </body></html>

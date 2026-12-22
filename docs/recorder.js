@@ -85,6 +85,15 @@ const Recorder = (() => {
       changed();
       navigator.storage?.persist?.().catch(() => {});  // ask the browser not to clear them to make space
     },
+    /** Stars it or sets its note: {star} or {note}. */
+    async mark(file, marks) {
+      await store('recordings', 'readwrite', s => {
+        const r = s.get(file);
+        r.onsuccess = () => { if (r.result) s.put({...r.result, ...marks}); };
+      });
+      news?.postMessage('changed');
+      changed();
+    },
     async remove(file) { await store('recordings', 'readwrite', s => s.delete(file)); news?.postMessage('changed'); changed(); },
     onChange(f) { changed = f; },
   };
