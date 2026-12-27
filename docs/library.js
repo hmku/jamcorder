@@ -222,7 +222,7 @@ let writer = null, jobs = 0;
 const waiting = new Map();
 function writeDown(midi, title, fix) {
   if (!writer) {
-    writer = new Worker('sheet.js?14');
+    writer = new Worker('sheet.js?15');
     writer.onmessage = e => { waiting.get(e.data.id)?.(e.data); waiting.delete(e.data.id); };
     writer.onerror = () => {  // it ran out of memory, or couldn't load
       for (const done of waiting.values()) done({error: 'Couldn’t write this one down.'});
@@ -381,7 +381,7 @@ const NOTE_NAMES = {false: ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G�
 /** Finds likely mistakes in the background (fix.js). */
 function findMistakes(midi) {
   return new Promise(done => {
-    const worker = new Worker('fix.js?14');
+    const worker = new Worker('fix.js?15');
     const end = got => { worker.terminate(); done(got); };
     worker.onmessage = e => end(e.data);
     worker.onerror = () => end({error: 'Couldn’t check this one.'});

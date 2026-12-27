@@ -95,6 +95,7 @@ const Fix = (() => {
     }
     const inKey = (p, key) => mod(p * 7 - key + 1, 12) < 7;  // on the circle of fifths, the seven from F# side to Bb side
     const heard = (t0, t1, not) => { const h = Array(12).fill(0); for (const n of notes) if (n.id !== not && n.start > t0 && n.start < t1) h[n.pitch % 12]++; return h; };
+    const all = heard(-1, Infinity);
     for (const n of notes) {
       const c = chordOf.get(n.id), at = c.at, here = spots.get(at), key = music.keys[Math.max(0, music.barOf[music.cs.indexOf(c)])] ?? 0;
       const others = [...(same.get(at) || [])].map(t => spots.get(t)).filter(Boolean);
@@ -115,6 +116,7 @@ const Fix = (() => {
       const near = heard(n.start - 8, n.start + 8, n.id);
       
       const rubs = notes.filter(o => o !== n && o.start < n.start + .06 && o.end > n.start + .05 && [1, 11, 13].includes(Math.abs(o.pitch - n.pitch)));
+      if (all[n.pitch % 12] > 4) continue;  // it keeps coming back: meant
       if (near[n.pitch % 12] > (rubs.length ? 1 : 0)) continue;
       const step = [-1, 1].map(d => [here.has(n.pitch + d) || !inKey(n.pitch + d, key) ? -1 : near[mod(n.pitch + d, 12)], n.pitch + d]).reduce((a, b) => b[0] > a[0] ? b : a);
       if (step[0] >= 3) out.push({kind: 'clash', id: n.id, at: n.start, pitch: n.pitch, to: step[1], sure: .4});
