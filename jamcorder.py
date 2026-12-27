@@ -36,7 +36,19 @@ from pathlib import Path
 
 import mido
 
-HOME = Path(os.environ.get("JAMCORDER_DIR", Path.home() / "jamcorder-recordings"))
+CODE = Path(__file__).resolve().parent
+
+
+def recordings_folder() -> Path:
+    """Where recordings go: ~/jamcorder-recordings, unless install.sh was given another folder (it leaves a note of it)."""
+    try:
+        chosen = (CODE / "recordings").read_text().strip()
+    except OSError:
+        chosen = ""
+    return Path(os.environ.get("JAMCORDER_DIR") or chosen or Path.home() / "jamcorder-recordings")
+
+
+HOME = recordings_folder()
 INDEX_LOCK = threading.Lock()  # held to change the index: recordings are added and deleted on different threads
 INDEX = "sessions.jsonl"
 SHARES = "shares.json"
@@ -435,7 +447,6 @@ class Shares:
 
 # ---------------------------------------------------------------- web UI
 
-CODE = Path(__file__).resolve().parent
 PAGES = {"/": ("docs/library.html", "text/html"), "/library.js": ("docs/library.js", "text/javascript"),
          "/piano.js": ("docs/piano.js", "text/javascript"), "/clip.js": ("docs/clip.js", "text/javascript"),
          "/style.css": ("docs/style.css", "text/css"), "/live.js": ("docs/live.js", "text/javascript"),

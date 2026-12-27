@@ -97,6 +97,8 @@ same way, with the same live view, sheet music, sharing and downloads. The diffe
 ~/.jamcorder/venv/bin/python ~/.jamcorder/jamcorder.py devices   # MIDI inputs it can see
 tail ~/jamcorder-recordings/jamcorder.log                       # a "saved" line after each recording
 ```
+To keep recordings in another folder, quit Jamcorder, move the folder, then run
+`RECORDINGS=~/dev/jamcorder-recordings ./install.sh`. It's remembered when you update.
 Uninstall: `./install.sh uninstall` (recordings are kept).
 
 ## Development

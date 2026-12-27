@@ -274,7 +274,10 @@ final class Recorder {
     }
 
     private static func openLog() -> FileHandle? {
-        let folder = home.appendingPathComponent("jamcorder-recordings"), file = folder.appendingPathComponent("jamcorder.log")
+        // The same folder as recordings_folder() in jamcorder.py.
+        let chosen = (try? String(contentsOf: home.appendingPathComponent(".jamcorder/recordings"), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let folder = chosen.isEmpty ? home.appendingPathComponent("jamcorder-recordings") : URL(fileURLWithPath: chosen), file = folder.appendingPathComponent("jamcorder.log")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let fd = open(file.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
         return fd < 0 ? nil : FileHandle(fileDescriptor: fd, closeOnDealloc: true)

@@ -1,9 +1,11 @@
 #!/bin/bash
 # Installs or updates Jamcorder on macOS: builds ~/Applications/Jamcorder.app and opens it at every login.
 #   ./install.sh            install / update
-#   ./install.sh uninstall  remove the app (recordings in ~/jamcorder-recordings are kept)
+#   ./install.sh uninstall  remove the app (recordings are kept)
 # Options (environment variables; pass them again when you update):
 #   RECORD_ARGS='--device "Roland" --idle 20'   which keyboard to record, and how long a silence ends a recording
+#   RECORDINGS=~/dev/jamcorder-recordings       where recordings go (default ~/jamcorder-recordings). Remembered when you
+#                                               update. It doesn't move the ones you have: quit Jamcorder and move the folder
 #   LIBRARY_HOST=0.0.0.0                        make the page reachable from your phone on the same Wi-Fi
 set -euo pipefail
 FILES="$HOME/.jamcorder"
@@ -11,6 +13,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 AGENTS="$HOME/Library/LaunchAgents"
 APP="$HOME/Applications/Jamcorder.app"
 LABEL=com.jamcorder
+RECORDINGS="${RECORDINGS:-$(cat "$FILES/recordings" 2>/dev/null || true)}"
+RECORDINGS="${RECORDINGS:-$HOME/jamcorder-recordings}"
+[[ "$RECORDINGS" == /* ]] || { echo "RECORDINGS needs a full path, like ~/dev/jamcorder-recordings."; exit 1; }
 
 # Stops an agent and waits for it to finish saving. The last two are from older versions, which had separate parts.
 remove_agents() {
@@ -25,14 +30,14 @@ remove_agents() {
 if [[ "${1:-}" == "uninstall" ]]; then
   remove_agents
   rm -rf "$APP"
-  echo "Uninstalled. Recordings are still in ~/jamcorder-recordings."
+  echo "Uninstalled. Recordings are still in $RECORDINGS."
   exit 0
 fi
 
 if ! xcode-select -p >/dev/null 2>&1; then
   echo "Jamcorder needs Apple's command line tools. Run 'xcode-select --install', then run this again."; exit 1
 fi
-mkdir -p "$FILES" "$AGENTS" "$HOME/jamcorder-recordings"
+mkdir -p "$FILES" "$AGENTS" "$RECORDINGS"
 [[ -x "$FILES/venv/bin/python" ]] || python3 -m venv "$FILES/venv"
 "$FILES/venv/bin/pip" install -q --disable-pip-version-check --upgrade mido python-rtmidi
 
@@ -50,6 +55,7 @@ if [[ -d "$BUILD/Jamcorder.app" ]]; then
   mv "$BUILD/Jamcorder.app" "$APP"
 fi
 cp "$HERE/jamcorder.py" "$FILES/"
+printf '%s\n' "$RECORDINGS" > "$FILES/recordings"
 rm -f "$FILES/sheet.py"  # sheet music is written in the page now (docs/sheet.js)
 rm -rf "$FILES/docs"
 cp -R "$HERE/docs" "$FILES/docs"
