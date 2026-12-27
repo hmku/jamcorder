@@ -79,6 +79,14 @@ const Recorder = (() => {
 
   const Saved = {
     async all() { return (await store('recordings', 'readonly', s => s.getAll())) || []; },
+    /** Keeps a cleaned-up copy next to the recording it came from. */
+    async copy(r, midi) {
+      const names = new Set((await this.all()).map(x => x.file)), stem = r.file.replace(/\.mid$/, '');
+      let n = 1;
+      while (names.has(`${stem}-clean${n > 1 ? n : ''}.mid`)) n++;
+      const {midi: _, star, ...entry} = r;
+      await this.add({entry: {...entry, file: `${stem}-clean${n > 1 ? n : ''}.mid`, notes: midi.notes, from: r.file}, midi: midi.bytes});
+    },
     async add({entry, midi}) {
       await store('recordings', 'readwrite', s => s.put({...entry, midi: new Blob([midi], {type: 'audio/midi'})}));
       news?.postMessage('changed');

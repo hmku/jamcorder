@@ -49,6 +49,13 @@ plays, a bar moves along the music; click the music to play from that spot.
 page needs the internet. The guessing is in `docs/sheet.js`, which runs in the page, so it works the same in the app, on
 the website and on your phone page.
 
+## Clean up
+Click **Clean up** next to a recording to look for likely mistakes: keys brushed by accident, bouncing keys, a note that
+differs from the other times you play the same passage, and notes that don't fit the key. Tick the ones to fix; the likeliest
+are ticked already. Two sliders even out the timing and the loudness. Switch between **Before** and **After** while it plays,
+then **Save a copy**: the original is never changed. It can't know what you meant, so it misses some wrong notes and
+questions some right ones. The guessing is in `docs/fix.js`.
+
 ## Stars and notes
 Click the star next to a recording to keep track of it, or **Note** to say what it is. **Starred** shows only those, and
 the search box finds words in notes as well as days. They're saved with the recording's line in `sessions.jsonl`, so if your

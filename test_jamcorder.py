@@ -492,3 +492,55 @@ def test_stars_and_notes_are_kept_with_the_recording(monkeypatch, tmp_path):
     for name, marks in (("c.mid", {"star": True}), ("a.mid", {})):
         with pytest.raises(KeyError):
             jamcorder.mark_recording(name, marks)
+
+
+def test_clean_up_finds_and_fixes_slips(tmp_path):
+    r = Recorder(tmp_path, min_notes=1)
+    events, t = [], 0.0
+    for turn in range(4):  # a passage played four times, a little unevenly
+        for i, pitch in enumerate((60, 64, 67, 72, 65, 69, 72, 69, 67, 71, 74, 71, 60, 64, 67, 64)):
+            late = .03 * ((turn * 7 + i * 5) % 3 - 1)
+            wrong = turn == 2 and i == 6
+            events.append((t + late, pitch + wrong, 70, .4))
+            if (turn, i) == (1, 4):
+                events.append((t + late + .01, pitch + 1, 25, .06))  # brushed the key above
+            if i % 4 == 0:
+                events.append((t + late, 48 if i in (0, 12) else 53 if i == 4 else 55, 75, .9))
+            t += .5
+    msgs = sorted([(s, 1, on(p, v)) for s, p, v, _ in events] + [(s + d, 0, off(p)) for s, p, _, d in events], key=lambda m: m[:2])
+    for s, _, m in msgs:
+        r.feed(1 + s, m)
+    got = node("""
+        const Fix = require('./fix.js'), fs = require('fs'), bytes = new Uint8Array(fs.readFileSync(data));
+        const plan = Fix.find(bytes), pick = b => Fix.parse(b).notes.map(n => [n.pitch, n.velocity, +n.start.toFixed(2)]);
+        const ids = plan.fixes.map(f => f.id);
+        const beats = b => Fix.parse(b).notes.filter(n => n.pitch >= 60 && n.velocity > 30).map(n => n.start);
+        const uneven = b => { const s = beats(b), g = s.slice(1).map((x, i) => x - s[i]); return Math.max(...g.map(x => Math.abs(x - .5))); };
+        console.log(JSON.stringify({fixes: plan.fixes, before: pick(bytes), same: pick(Fix.apply(bytes, plan, {})),
+          after: pick(Fix.apply(bytes, plan, {accept: ids})), uneven: [uneven(bytes), uneven(Fix.apply(bytes, plan, {timing: 1}))]}));
+        """, str(r.close()))
+    assert [(f["kind"], f["pitch"], f.get("to")) for f in got["fixes"]] == [("brush", 66, None), ("repeat", 73, 72)]
+    assert got["same"] == got["before"]  # nothing accepted, nothing changed
+    assert len(got["after"]) == len(got["before"]) - 1 and not {66, 73} & {p for p, _, _ in got["after"]}
+    assert got["uneven"][0] > .05 and got["uneven"][1] < .03
+
+
+def test_a_cleaned_up_copy_goes_next_to_the_original(monkeypatch, tmp_path):
+    r = Recorder(tmp_path, min_notes=1)
+    r.feed(0, on(60)); r.feed(1, off(60))
+    path = r.close()
+    monkeypatch.setattr(jamcorder, "HOME", tmp_path)
+    [row] = jamcorder.load_index()
+    jamcorder.mark_recording(row["file"], {"star": True, "note": "waltz"})
+    before = path.read_bytes()
+    names = [jamcorder.save_copy(row["file"], before) for _ in range(2)]
+    assert names == [row["file"].replace(".mid", x) for x in ("-clean.mid", "-clean2.mid")]
+    assert path.read_bytes() == before
+    copy = jamcorder.load_index()[1]
+    assert copy == {**row, "note": "waltz", "file": names[0], "from": row["file"]}  # keeps the note, not the star
+    assert jamcorder.recordings()["rows"][0]["file"] == row["file"]
+    assert jamcorder.summarize(jamcorder.load_index(), 1)[0][0][2] == 1  # counted once
+    with pytest.raises(ValueError):
+        jamcorder.save_copy(row["file"], b"not midi")
+    with pytest.raises(KeyError):
+        jamcorder.save_copy("../x.mid", before)

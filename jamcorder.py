@@ -313,6 +313,8 @@ def summarize(rows: list[dict], days: int) -> tuple[list[tuple[dt.date, float, i
     """Per-day (date, seconds played, sessions, notes) for the last `days` days, plus the current streak."""
     by_day: dict[str, list[dict]] = {}
     for r in rows:
+        if r.get("from"):  # a cleaned-up copy isn't more playing
+            continue
         by_day.setdefault(r["start"][:10], []).append(r)
     today = dt.date.today()
     out = []
@@ -451,7 +453,7 @@ PAGES = {"/": ("docs/library.html", "text/html"), "/library.js": ("docs/library.
          "/piano.js": ("docs/piano.js", "text/javascript"), "/clip.js": ("docs/clip.js", "text/javascript"),
          "/style.css": ("docs/style.css", "text/css"), "/live.js": ("docs/live.js", "text/javascript"),
          "/sheet.js": ("docs/sheet.js", "text/javascript"), "/midi.js": ("docs/midi.js", "text/javascript"),
-         "/recorder.js": ("docs/recorder.js", "text/javascript")}
+         "/recorder.js": ("docs/recorder.js", "text/javascript"), "/fix.js": ("docs/fix.js", "text/javascript")}
 SHARED = Shares(HOME)
 LIVE: dict = {"recording": False, "backup": None, "recorder": None}
 
@@ -464,7 +466,7 @@ def version() -> str:
 
 def recordings() -> dict:
     seen = version()  # read before the index, so a recording saved meanwhile is picked up by the next check
-    rows = sorted(load_index(), key=lambda r: r["start"], reverse=True)
+    rows = sorted(load_index(), key=lambda r: (r["start"], r["file"]), reverse=True)
     return {"version": seen, "rows": rows, "web": web_page()}
 
 
@@ -510,6 +512,30 @@ def mark_recording(name: str, marks: dict) -> None:
         write_index(rows)
     if LIVE["backup"]:
         LIVE["backup"].request()
+
+
+def save_copy(name: str, midi: bytes) -> str:
+    """Keeps a cleaned-up copy of a recording next to it, and lists it. The original isn't touched."""
+    row = next((r for r in load_index() if r["file"] == name), None)
+    if row is None:
+        raise KeyError(name)
+    try:
+        notes = sum(m.type == "note_on" and m.velocity > 0 for m in mido.MidiFile(file=io.BytesIO(midi)))
+    except (EOFError, OSError, IndexError, KeyError) as e:
+        raise ValueError("not a MIDI file") from e
+    with INDEX_LOCK:
+        stem, n = (HOME / name).with_suffix(""), 1
+        while (path := stem.with_name(f"{stem.name}-clean{n if n > 1 else ''}.mid")).exists():
+            n += 1
+        tmp = path.with_suffix(".mid.tmp")
+        tmp.write_bytes(midi)
+        tmp.replace(path)
+        copy = {k: v for k, v in row.items() if k != "star"} | {"file": str(path.relative_to(HOME)), "notes": notes, "from": name}
+        write_index([*load_index(), copy])
+    log(f"✎ cleaned up copy {path.name}")
+    if LIVE["backup"]:
+        LIVE["backup"].request()
+    return copy["file"]
 
 
 def delete_recording(name: str) -> None:
@@ -580,10 +606,15 @@ class Handler(SimpleHTTPRequestHandler):
 
     def change(self) -> None:
         # Other websites can't send this header, so they can't share or delete on your behalf.
-        if self.path not in ("/share", "/recordings") or not self.allowed() or self.headers.get("X-Jamcorder") != "1":
+        if self.path not in ("/share", "/recordings", "/copies") or not self.allowed() or self.headers.get("X-Jamcorder") != "1":
             return self.send(403, "Not allowed.")
         try:
-            q = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10_000)))
+            most = 20_000_000 if self.path == "/copies" else 10_000
+            q = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), most)))
+            if self.path == "/copies":
+                if self.command != "POST":
+                    return self.send(405, "Not allowed.")
+                return self.send(200, save_copy(str(q["file"]), base64.b64decode(q["midi"], validate=True)))
             if self.path == "/recordings":
                 if self.command == "POST":
                     mark_recording(str(q["file"]), q)

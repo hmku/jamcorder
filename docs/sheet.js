@@ -583,10 +583,8 @@ const Sheet = (() => {
   const escape = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const decimal = x => Number.isInteger(x) ? x.toFixed(1) : String(x);  // 117.0, as a tempo is usually written
 
-  /** The sheet music for a MIDI file (its bytes), and what was guessed. The rest correct a wrong guess: the time signature
-   *  ("6/8"), beats to move the bar lines by, and twice (2) or half (.5) as many beats. */
-  function make(bytes, title = '', meter = null, shift = 0, speed = 1) {
-    const notes = read(bytes);
+  /** What was played, as music: chords on beats, bars, hands and keys. */
+  function understand(notes, meter = null, shift = 0, speed = 1) {
     if (!notes.length) throw new Problem('there are no notes in it');
     if (notes.at(-1).start > LONGEST) throw new Problem(`it’s longer than ${LONGEST / 60} minutes`);
     const cs = chords(notes);
@@ -606,6 +604,13 @@ const Sheet = (() => {
     starts = starts.slice(0, starts.findIndex(b => b > cs.at(-1).at) + 1);
     const barOf = cs.map(c => bisectRight(starts, c.at) - 1);
     const keys = findKeys(starts.slice(1).map((_, i) => cs.filter((c, j) => barOf[j] === i).flatMap(c => c.notes)));
+    return {cs, beats, starts, keys, barOf, signature, inBar, compound};
+  }
+
+  /** The sheet music for a MIDI file (its bytes), and what was guessed. The rest correct a wrong guess: the time signature
+   *  ("6/8"), beats to move the bar lines by, and twice (2) or half (.5) as many beats. */
+  function make(bytes, title = '', meter = null, shift = 0, speed = 1) {
+    const {cs, beats, starts, keys, signature, inBar, compound} = understand(read(bytes), meter, shift, speed);
     const hands = [true, false].map(right => line(cs, beats, right));
     for (const h of hands) for (const e of h) e.end = Math.min(e.end, starts.at(-1));
     const bpm = round(60 / median(beats.slice(1).map((b, i) => b - beats[i])));
@@ -653,7 +658,7 @@ const Sheet = (() => {
     }
   }
 
-  return {make, write, read, chords, splitHands, findKeys, METERS, Problem};
+  return {make, write, read, understand, Q, chords, splitHands, findKeys, METERS, Problem};
 })();
 
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {  // working in the background for a page

@@ -64,6 +64,22 @@ const Clip = (() => {
       }).catch(e => { this.loading = null; throw e; });
     }
 
+    /** Plays another version of the recording (a Blob) in place of the file, or the file again if it's null. */
+    async show(blob) {
+      await this.load();
+      const raw = await core.blobToNoteSequence(blob || this.file);
+      this.version = blob;
+      this.midi = null;
+      this.raw = raw;
+      this.sequence = core.sequences.applySustainControlChanges(raw);
+      this.length = this.sequence.totalTime + TAIL;
+      this.position = Math.min(this.position, this.length);
+      this.render();
+      if (this.state !== 'playing') return;
+      if (!this.onPlugin) await Piano.load(this.sequence.notes);  // notes that are new, or louder or softer
+      if (this.state === 'playing') this.seek(this.position);
+    }
+
     setState(state) {
       this.state = state;
       this.el.classList.toggle('playing', state === 'playing');
@@ -118,7 +134,7 @@ const Clip = (() => {
     /** Ask the app to play from here, with the pedal as it was at this point. */
     async startPlugin() {
       if (!plugin) return false;
-      const midi = this.midi ??= btoa(Array.from(new Uint8Array(await this.file.arrayBuffer()), b => String.fromCharCode(b)).join(''));
+      const midi = this.midi ??= btoa(Array.from(new Uint8Array(await (this.version || this.file).arrayBuffer()), b => String.fromCharCode(b)).join(''));
       const pedal = (this.raw.controlChanges || []).filter(c => c.controlNumber === 64 && (c.time || 0) <= this.position).pop();
       return askPlugin({do: 'play', midi, at: this.position, pedal: pedal?.controlValue || 0});
     }

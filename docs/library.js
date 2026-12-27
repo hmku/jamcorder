@@ -38,22 +38,24 @@ function makeRow(r) {
   const url = {mac: '/files/' + path, github: `https://raw.githubusercontent.com/${repo}/HEAD/${path}`, browser: r.midi && URL.createObjectURL(r.midi)}[mode];
   el.className = 'clip';
   el.innerHTML = `<div class="row">${Clip.html}<button class="star" aria-label="Star" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M10 1.9l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/></svg></button><span class="title"></span><span class="about"><span></span><span class="extra"></span></span>
-    <span class="time"></span><span class="actions"><button class="score">Sheet music</button><button class="noting" title="Say what this is">Note</button><button class="open">Share</button><a class="button" download>Download</a><button class="remove">Delete</button></span></div><div class="memo" hidden></div><input class="memo" maxlength="300" aria-label="Note" hidden><canvas></canvas>
+    <span class="time"></span><span class="actions"><button class="score">Sheet music</button><button class="clean" title="Find and fix likely mistakes">Clean up</button><button class="noting" title="Say what this is">Note</button><button class="open">Share</button><a class="button" download>Download</a><button class="remove">Delete</button></span></div><div class="memo" hidden></div><input class="memo" maxlength="300" aria-label="Note" hidden><canvas></canvas>
     <div class="share" hidden><span class="range"></span><button class="primary copy">Copy link</button>
     <input class="url" readonly aria-label="Link" hidden><button class="del" hidden>Delete link</button><span class="note"></span></div>
+    <div class="fixes" hidden></div>
     <div class="sheet" hidden></div>`;
   el.querySelector('.title').textContent = start.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
   el.querySelector('.about span').textContent = span(r.duration_s);
   el.querySelector('.extra').textContent = ` · ${r.notes.toLocaleString()} notes`;
+  if (r.from) el.querySelector('.about span').textContent += ' · cleaned up';
   el.clip = new Clip(el, url);
   downloading(el, r, url);
   sharing(el, r);
   writing(el, r);
-  if (mode === 'github') el.querySelector('.remove').remove();  // someone else's: only to listen to
-  else deleting(el, r);
+  if (mode === 'github') el.querySelectorAll('.remove, .clean').forEach(b => b.remove());  // someone else's: only to listen to
+  else { deleting(el, r); cleaning(el, r); }
   seen.observe(el);
   const words = start.toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
-  const row = {el, day: r.start.slice(0, 10), seconds: r.duration_s};
+  const row = {el, day: r.start.slice(0, 10), seconds: r.from ? 0 : r.duration_s};  // a cleaned-up copy isn't more playing
   marking(row, r, `${words} ${start.toLocaleDateString()} ${r.start.slice(0, 10)}`);
   return row;
 }
@@ -173,6 +175,7 @@ function sharing(el, r) {
   clip.onTrim = () => { label(); reset(hint); };
   q('.open').onclick = async () => {
     if (!panel.hidden) { panel.hidden = true; clip.setTrim(null); return; }
+    el.closeFixes?.();  // links are to the recording itself
     await clip.load();
     clip.setTrim([0, clip.length]);
     label();
@@ -219,7 +222,7 @@ let writer = null, jobs = 0;
 const waiting = new Map();
 function writeDown(midi, title, fix) {
   if (!writer) {
-    writer = new Worker('sheet.js?13');
+    writer = new Worker('sheet.js?14');
     writer.onmessage = e => { waiting.get(e.data.id)?.(e.data); waiting.delete(e.data.id); };
     writer.onerror = () => {  // it ran out of memory, or couldn't load
       for (const done of waiting.values()) done({error: 'Couldn’t write this one down.'});
@@ -373,6 +376,118 @@ function writing(el, r) {
   };
 }
 
+const NOTE_NAMES = {false: ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'], true: ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B']};
+
+/** Finds likely mistakes in the background (fix.js). */
+function findMistakes(midi) {
+  return new Promise(done => {
+    const worker = new Worker('fix.js?14');
+    const end = got => { worker.terminate(); done(got); };
+    worker.onmessage = e => end(e.data);
+    worker.onerror = () => end({error: 'Couldn’t check this one.'});
+    worker.postMessage({midi}, [midi]);
+  });
+}
+
+/** Clean up: likely mistakes to accept or skip, evener timing and loudness, and saving the result as a copy. */
+function cleaning(el, r) {
+  const panel = el.querySelector('.fixes'), clip = el.clip, q = s => panel.querySelector(s);
+  let plan = null, bytes = null, after = false, made = null, turn = 0, timer = 0;
+  const amounts = {timing: 0, loudness: 0}, accept = new Set();
+  const say = text => { q('.result').textContent = text; };
+  const name = p => NOTE_NAMES[plan.flats.filter(Boolean).length * 2 > plan.flats.length][p % 12];
+  const words = f => ({
+    brush: `${name(f.pitch)} brushed by accident next to ${name(f.near)}: remove it`,
+    bounce: `${name(f.pitch)} bounced: remove the second one`,
+    repeat: `${name(f.pitch)} should maybe be ${name(f.to)}, like ${f.times > 1 ? `the ${f.times} other times` : 'the other time'} you play this`,
+    clash: `${name(f.pitch)} doesn’t fit around here: maybe ${name(f.to)}`,
+  }[f.kind]);
+  const make = () => made ??= Fix.apply(bytes, plan, {accept: [...accept], timing: amounts.timing / 100, loudness: amounts.loudness / 100});
+  const blob = () => new Blob([make()], {type: 'audio/midi'});
+  const touched = () => accept.size || amounts.timing || amounts.loudness;
+  const listen = async () => {  // whichever of before and after is chosen
+    const mine = ++turn;
+    q('.before').setAttribute('aria-pressed', !after);
+    q('.after').setAttribute('aria-pressed', after);
+    q('.keep').disabled = !touched();
+    if (mine === turn) await clip.show(after ? blob() : null);
+  };
+  const changed = () => { made = null; after = true; say(''); clearTimeout(timer); timer = setTimeout(() => listen().catch(() => {}), 150); };
+  el.closeFixes = () => {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    clearTimeout(timer);
+    if (after) { after = false; if (plan) listen().catch(() => {}); }
+  };
+  const build = () => {
+    const n = plan.fixes.length;
+    panel.innerHTML = `<p class="soft"></p><ul></ul>
+      <div class="amounts">${[['timing', 'Even out the timing'], ['loudness', 'Even out the loudness']].map(([k, label]) =>
+        `<label>${label}<input type="range" min="0" max="100" step="5" value="0" data-kind="${k}"><output>Off</output></label>`).join('')}</div>
+      <div class="tools"><span class="ab" role="group" aria-label="Which version plays"><button class="before" aria-pressed="true">Before</button><button class="after" aria-pressed="false">After</button></span>
+      <button class="primary keep" disabled>Save a copy</button><span class="soft result" role="status"></span></div>`;
+    q('p').textContent = n ? `${n === 1 ? 'One possible mistake' : `${n} possible mistakes`}. Tick the ones to fix. These are guesses, so listen first.`
+      : 'No likely mistakes found. You can still even out the timing or loudness.';
+    for (const f of plan.fixes) {
+      const li = document.createElement('li');
+      li.innerHTML = '<label><input type="checkbox"><span class="when"></span><span class="what"></span></label><button>Listen</button>';
+      const box = li.querySelector('input');
+      li.querySelector('.when').textContent = Clip.clock(f.at);
+      li.querySelector('.what').textContent = words(f);
+      box.checked = f.sure >= .7;
+      if (box.checked) accept.add(f.id);
+      box.onchange = () => { accept[box.checked ? 'add' : 'delete'](f.id); changed(); };
+      li.querySelector('button').onclick = () => {
+        clip.seek(Math.max(0, f.at - 2));
+        if (!clip.state) clip.toggle();
+      };
+      q('ul').append(li);
+    }
+    for (const input of panel.querySelectorAll('[type=range]')) {
+      input.oninput = () => {
+        amounts[input.dataset.kind] = +input.value;
+        input.nextElementSibling.textContent = +input.value ? `${input.value}%` : 'Off';
+        changed();
+      };
+    }
+    q('.before').onclick = () => { after = false; listen(); };
+    q('.after').onclick = () => { after = true; listen(); };
+    q('.keep').onclick = save;
+    q('.keep').disabled = !touched();
+  };
+  const save = async () => {
+    const button = q('.keep'), midi = make();
+    button.disabled = true;
+    say('Saving…');
+    try {
+      if (!onMac) await Recorder.Saved.copy(r, {bytes: midi, notes: Fix.parse(midi).notes.length});
+      else {
+        const data = btoa(Array.from(midi, b => String.fromCharCode(b)).join(''));
+        const res = await fetch('/copies', {method: 'POST', headers: {'X-Jamcorder': '1'}, body: JSON.stringify({file: r.file, midi: data})});
+        if (!res.ok) throw new Error(await res.text());
+        update();
+      }
+      say('Saved right below. Your original is still here.');
+    } catch (e) { say(onMac && e.message ? e.message : 'Couldn’t save it. Try again.'); button.disabled = false; }
+  };
+  el.querySelector('.clean').onclick = async () => {
+    if (!panel.hidden) return el.closeFixes();
+    if (!el.querySelector('.share').hidden) el.querySelector('.open').click();
+    panel.hidden = false;
+    if (plan) return;
+    panel.innerHTML = '<p class="soft" role="status">Looking for mistakes…</p>';
+    try {
+      await clip.load();
+      bytes = new Uint8Array(await clip.file.arrayBuffer());
+      const got = await findMistakes(bytes.slice().buffer);
+      if (got.error) throw new Error(got.error);
+      plan = got;
+      build();
+    } catch (e) { q('p').textContent = failed(e); }
+  };
+  const failed = e => e.message === 'Couldn’t check this one.' ? e.message : 'Couldn’t check this one. Are you online?';
+}
+
 function showStats() {
   const played = new Map(), iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   for (const r of rows.values()) played.set(r.day, (played.get(r.day) || 0) + r.seconds);
@@ -422,6 +537,9 @@ function showList() {
   $('kept').hidden = mode !== 'browser' || !rows.size;
 }
 
+/** Latest first, with cleaned-up copies right after their original. */
+const newest = (a, b) => a.start !== b.start ? (a.start < b.start ? 1 : -1) : a.file < b.file ? 1 : -1;
+
 async function onWeb() {
   const file = `${repo}/contents/sessions.jsonl`;
   let r = await fetch(`https://api.github.com/repos/${file}`, {headers: {Accept: 'application/vnd.github.raw+json'}});
@@ -432,13 +550,13 @@ async function onWeb() {
   if (!r.ok) throw new Error('GitHub didn’t respond. Try again in a while.');
   const text = await r.text();
   People.add(user);  // so the home page links back here
-  return {version: text, rows: text.split('\n').filter(Boolean).map(JSON.parse).sort((a, b) => a.start < b.start ? 1 : -1)};
+  return {version: text, rows: text.split('\n').filter(Boolean).map(l => JSON.parse(l)).sort(newest)};
 }
 
 async function inBrowser() {
   const all = await Recorder.Saved.all();
   const today = new Date().toDateString();  // so "Today" moves on at midnight
-  return {version: today + JSON.stringify(all.map(r => [r.file, r.star, r.note])), rows: all.sort((a, b) => a.start < b.start ? 1 : -1)};
+  return {version: today + JSON.stringify(all.map(r => [r.file, r.star, r.note])), rows: all.sort(newest)};
 }
 
 /** What the keyboard is doing, on the website. */

@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="apple-mobile-web-app-title" content="Jamcorder">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>">
-<link rel="stylesheet" href="style.css?13">
+<link rel="stylesheet" href="style.css?14">
 <style>
 header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px 40px; }
 .stats { display: flex; gap: 32px; }
@@ -32,6 +32,20 @@ h2 { margin: 30px 0 4px; padding-bottom: 8px; font-size: 15px; font-weight: 600;
 .share .url { flex: 1 1 260px; min-width: 0; padding: 5px 10px; border: 0; border-radius: 6px; background: var(--fill); color: var(--soft); }
 .share .note { flex-basis: 100%; color: var(--soft); }
 .share .note:empty { display: none; }
+.fixes { margin-top: 12px; }
+.fixes p { margin: 0 0 6px; }
+.fixes ul { list-style: none; margin: 0; padding: 0; }
+.fixes li { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.fixes li label { display: flex; align-items: baseline; gap: 10px; flex: 1; min-width: 0; padding: 4px 0; cursor: pointer; }
+.fixes input { accent-color: var(--accent); }
+.fixes .when { color: var(--soft); font-variant-numeric: tabular-nums; min-width: 2.6em; }
+.fixes .amounts { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 12px 0; }
+.fixes .amounts label { display: flex; align-items: center; gap: 10px; }
+.fixes .amounts input { width: 130px; }
+.fixes output { color: var(--soft); min-width: 2.8em; font-variant-numeric: tabular-nums; }
+.fixes .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.fixes .ab { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--fill); }
+.fixes .ab button[aria-pressed=true] { background: var(--bg); color: var(--text); font-weight: 500; }
 .sheet .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 10px; }
 .sheet .tools .soft { flex: 1 1 200px; }
 .sheet .tools button, .sheet .tools .button, .sheet .tools select { background: var(--fill); color: var(--text); }
@@ -64,7 +78,7 @@ h2 { margin: 30px 0 4px; padding-bottom: 8px; font-size: 15px; font-weight: 600;
 #people form { display: flex; gap: 8px; margin-top: 12px; }
 #people input { width: 220px; padding: 5px 10px; border: 0; border-radius: 6px; background: var(--fill); }
 #people form button { background: var(--fill); color: var(--text); }
-@media (max-width: 560px) { #people input { flex: 1; width: auto; font-size: 16px; } .clip input.memo { font-size: 16px; } .clip .star { padding: 11px 8px; } .days { width: 100%; justify-content: space-between; } .bar input { flex: 1; width: auto; font-size: 16px; } }
+@media (max-width: 560px) { #people input { flex: 1; width: auto; font-size: 16px; } .clip input.memo { font-size: 16px; } .fixes .amounts label { width: 100%; } .fixes .amounts input { flex: 1; } .clip .star { padding: 11px 8px; } .days { width: 100%; justify-content: space-between; } .bar input { flex: 1; width: auto; font-size: 16px; } }
 </style></head><body>
 <main>
 <nav id="whose" hidden><a href="library">Jamcorder</a> <span class="soft">/</span> <b></b></nav>
@@ -84,10 +98,11 @@ h2 { margin: 30px 0 4px; padding-bottom: 8px; font-size: 15px; font-weight: 600;
   <form><input name="name" placeholder="Someone’s GitHub name" aria-label="Someone’s GitHub name" autocapitalize="off" autocorrect="off" spellcheck="false"> <button>Open</button></form></section>
 </main>
 <script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js"></script>
-<script src="piano.js?13"></script>
-<script src="clip.js?13"></script>
-<script src="live.js?13"></script>
-<script src="midi.js?13"></script>
-<script src="recorder.js?13"></script>
-<script src="library.js?13"></script>
+<script src="piano.js?14"></script>
+<script src="clip.js?14"></script>
+<script src="live.js?14"></script>
+<script src="midi.js?14"></script>
+<script src="recorder.js?14"></script>
+<script src="fix.js?14"></script>
+<script src="library.js?14"></script>
 </body></html>
